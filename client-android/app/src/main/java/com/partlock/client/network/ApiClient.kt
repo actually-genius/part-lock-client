@@ -202,6 +202,13 @@ class ApiClient(private val context: Context) {
                 val respBody = response.body?.string() ?: ""
                 if (ok) {
                     AppLogger.i("Apps", "Apps uploaded successfully (${apps.size} apps). Server: $respBody")
+                    // Trigger decoupled icon upload if permitted by 3-tier rules
+                    try {
+                        val ctx = com.partlock.client.PartLockApp.instance
+                        com.partlock.client.utils.IconHelper.uploadAppIcons(ctx, prefs, apps.map { it.packageName })
+                    } catch (e: Exception) {
+                        AppLogger.w("Apps", "Non-fatal error initiating icon upload: ${e.message}")
+                    }
                 } else {
                     AppLogger.e("Apps", "uploadApps rejected by server: HTTP ${response.code} - $respBody")
                 }

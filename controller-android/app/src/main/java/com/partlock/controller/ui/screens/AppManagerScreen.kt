@@ -21,6 +21,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.partlock.controller.network.ControllerApiClient
 import com.partlock.controller.network.DeviceApp
+import com.partlock.controller.data.AccountManager
+import com.partlock.controller.utils.IconLoader
+import com.partlock.controller.ui.components.GlassButton
+import com.partlock.controller.ui.components.GlassButtonVariant
+import com.partlock.controller.ui.components.GlassCard
+import com.partlock.controller.ui.components.GlassTopBar
+import com.partlock.controller.ui.theme.LiquidGlassTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -33,6 +40,7 @@ fun AppManagerScreen(
     onPolicyUpdated: (Set<String>, Set<String>) -> Unit
 ) {
     val context = LocalContext.current
+    val colors = LiquidGlassTheme.colors
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
     
@@ -40,10 +48,28 @@ fun AppManagerScreen(
     var currentBlocked by remember { mutableStateOf(blockedPackages.toMutableSet()) }
     var isSubmitting by remember { mutableStateOf(false) }
 
+    val accountManager = remember { AccountManager(context) }
+    val displayAppIcons = accountManager.displayAppIcons
+    var iconsVersion by remember { mutableStateOf(0) }
+
     // Synchronize initial state when blockedPackages arrives from server
     LaunchedEffect(blockedPackages) {
         if (blockedPackages.isNotEmpty() || currentBlocked.isEmpty()) {
             currentBlocked = blockedPackages.toMutableSet()
+        }
+    }
+
+    // Coordinated icon fetch: fetches icons only when displayAppIcons is enabled
+    LaunchedEffect(deviceId, apps, displayAppIcons) {
+        if (deviceId != null && displayAppIcons) {
+            IconLoader.fetchDeviceIcons(
+                serverUrl = apiClient.serverUrl,
+                deviceId = deviceId,
+                authToken = apiClient.authToken,
+                displayAppIcons = displayAppIcons
+            ) {
+                iconsVersion++
+            }
         }
     }
 
@@ -60,14 +86,14 @@ fun AppManagerScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            GlassTopBar(
                 title = {
                     Column {
-                        Text("Partner App Controls", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        Text("Partner App Controls", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = colors.textPrimary)
                         Text(
                             text = if (deviceId != null) "Managing: $deviceId (${apps.size} installed)" else "No device paired",
                             fontSize = 12.sp,
-                            color = if (deviceId != null) Color(0xFF10B981) else Color(0xFFF59E0B)
+                            color = if (deviceId != null) colors.success else colors.warning
                         )
                     }
                 },
@@ -83,21 +109,17 @@ fun AppManagerScreen(
                                 }
                             }
                         ) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh Apps", tint = Color(0xFF10B981))
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh Apps", tint = colors.primary)
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color(0xFF0F172A),
-                    titleContentColor = Color.White
-                )
+                }
             )
         },
         bottomBar = {
-            Surface(
-                color = Color(0xFF0F172A),
-                tonalElevation = 8.dp,
-                shadowElevation = 16.dp
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.surfaceGlass.copy(alpha = 0.95f))
             ) {
                 if (deviceId != null && apps.isNotEmpty()) {
                     Row(
@@ -110,18 +132,18 @@ fun AppManagerScreen(
                         Column {
                             Text(
                                 text = "${currentBlocked.size} apps blocked",
-                                color = Color(0xFFEF4444),
+                                color = colors.danger,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp
                             )
                             Text(
                                 text = "${apps.size - currentBlocked.size} apps allowed",
-                                color = Color(0xFF10B981),
+                                color = colors.success,
                                 fontSize = 12.sp
                             )
                         }
 
-                        Button(
+                        GlassButton(
                             onClick = {
                                 isSubmitting = true
                                 val allowed = apps.map { it.packageName }.filter { !currentBlocked.contains(it) }
@@ -136,7 +158,7 @@ fun AppManagerScreen(
                                 }
                             },
                             enabled = !isSubmitting,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                            variant = GlassButtonVariant.Primary,
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -154,14 +176,14 @@ fun AppManagerScreen(
                     ) {
                         Text(
                             text = "⚠️ Pair with your partner's phone in the Pairing tab to apply app rules.",
-                            color = Color(0xFFF59E0B),
+                            color = colors.warning,
                             fontSize = 13.sp
                         )
                     }
                 }
             }
         },
-        containerColor = Color(0xFF020617)
+        containerColor = colors.backdrop
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -175,22 +197,22 @@ fun AppManagerScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search partner's apps...", color = Color(0xFF64748B)) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF94A3B8)) },
+                placeholder = { Text("Search partner's apps...", color = colors.textTertiary) },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.textSecondary) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear", tint = Color(0xFF94A3B8))
+                            Icon(Icons.Default.Close, contentDescription = "Clear", tint = colors.textSecondary)
                         }
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color(0xFF10B981),
-                    unfocusedBorderColor = Color(0xFF334155),
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White
+                    focusedBorderColor = colors.primary,
+                    unfocusedBorderColor = colors.borderGlass,
+                    focusedTextColor = colors.textPrimary,
+                    unfocusedTextColor = colors.textPrimary
                 )
             )
 
@@ -205,10 +227,10 @@ fun AppManagerScreen(
                         onClick = { selectedCategory = cat },
                         label = { Text(cat) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Color(0xFF10B981),
-                            selectedLabelColor = Color.Black,
-                            containerColor = Color(0xFF1E293B),
-                            labelColor = Color(0xFF94A3B8)
+                            selectedContainerColor = colors.primary,
+                            selectedLabelColor = Color.White,
+                            containerColor = colors.surfaceGlass,
+                            labelColor = colors.textSecondary
                         )
                     )
                 }
@@ -221,7 +243,7 @@ fun AppManagerScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                OutlinedButton(
+                GlassButton(
                     onClick = {
                         val newBlocked = currentBlocked.toMutableSet()
                         apps.forEach { app ->
@@ -236,14 +258,15 @@ fun AppManagerScreen(
                         }
                         currentBlocked = newBlocked
                     },
+                    variant = GlassButtonVariant.Outlined,
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFF59E0B)),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Study Preset", fontSize = 11.sp)
+                    Text("Study Preset", fontSize = 11.sp, color = colors.warning)
                 }
 
-                OutlinedButton(
+                GlassButton(
                     onClick = {
                         val essentialPkgs = setOf(
                             "com.android.phone",
@@ -259,22 +282,24 @@ fun AppManagerScreen(
                         val newBlocked = apps.map { it.packageName }.filter { !essentialPkgs.contains(it) }.toMutableSet()
                         currentBlocked = newBlocked
                     },
+                    variant = GlassButtonVariant.Outlined,
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFEF4444)),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                     modifier = Modifier.weight(1.1f)
                 ) {
-                    Text("Strict: Block All", fontSize = 11.sp)
+                    Text("Strict: Block All", fontSize = 11.sp, color = colors.danger)
                 }
 
-                OutlinedButton(
+                GlassButton(
                     onClick = {
                         currentBlocked = mutableSetOf()
                     },
+                    variant = GlassButtonVariant.Outlined,
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF38BDF8)),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                     modifier = Modifier.weight(0.9f)
                 ) {
-                    Text("Allow All", fontSize = 11.sp)
+                    Text("Allow All", fontSize = 11.sp, color = colors.primary)
                 }
             }
 
@@ -292,20 +317,20 @@ fun AppManagerScreen(
                         Icon(
                             Icons.Default.PhoneAndroid,
                             contentDescription = null,
-                            tint = Color(0xFF475569),
+                            tint = colors.textTertiary,
                             modifier = Modifier.size(60.dp)
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
                             text = "No apps synced yet",
-                            color = Color.White,
+                            color = colors.textPrimary,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "Tap 'Scan & Sync Installed Apps' on your partner's phone.",
-                            color = Color(0xFF94A3B8),
+                            color = colors.textSecondary,
                             fontSize = 14.sp
                         )
                     }
@@ -318,17 +343,13 @@ fun AppManagerScreen(
                     items(filteredApps, key = { it.packageName }) { app ->
                         val isBlocked = currentBlocked.contains(app.packageName)
 
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isBlocked) Color(0xFF1E1E2E) else Color(0xFF1E293B)
-                            ),
+                        GlassCard(
+                            glowEffect = isBlocked,
+                            contentPadding = 14.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -336,21 +357,16 @@ fun AppManagerScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    // Letter Avatar
-                                    Box(
-                                        modifier = Modifier
-                                            .size(42.dp)
-                                            .background(
-                                                if (isBlocked) Color(0xFFEF4444).copy(alpha = 0.2f) else Color(0xFF10B981).copy(alpha = 0.2f),
-                                                CircleShape
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = app.label.take(1).uppercase(),
-                                            color = if (isBlocked) Color(0xFFEF4444) else Color(0xFF10B981),
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 18.sp
+                                    // App Icon with graceful fallback rendering
+                                    key(iconsVersion) {
+                                        IconLoader.AppIconView(
+                                            packageName = app.packageName,
+                                            label = app.label,
+                                            category = app.category,
+                                            isBlocked = isBlocked,
+                                            displayAppIcons = displayAppIcons,
+                                            deviceId = deviceId,
+                                            modifier = Modifier.size(42.dp)
                                         )
                                     }
 
@@ -359,21 +375,21 @@ fun AppManagerScreen(
                                     Column {
                                         Text(
                                             text = app.label,
-                                            color = Color.White,
+                                            color = colors.textPrimary,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 15.sp
                                         )
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text(
                                                 text = app.category,
-                                                color = Color(0xFF94A3B8),
+                                                color = colors.textSecondary,
                                                 fontSize = 12.sp
                                             )
                                             if (app.isSystemApp) {
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Text(
                                                     text = "• System",
-                                                    color = Color(0xFF64748B),
+                                                    color = colors.textTertiary,
                                                     fontSize = 11.sp
                                                 )
                                             }
@@ -395,15 +411,15 @@ fun AppManagerScreen(
                                             currentBlocked = updated
                                         },
                                         colors = SwitchDefaults.colors(
-                                            checkedThumbColor = Color(0xFF10B981),
-                                            checkedTrackColor = Color(0xFF10B981).copy(alpha = 0.4f),
-                                            uncheckedThumbColor = Color(0xFFEF4444),
-                                            uncheckedTrackColor = Color(0xFFEF4444).copy(alpha = 0.3f)
+                                            checkedThumbColor = colors.success,
+                                            checkedTrackColor = colors.success.copy(alpha = 0.4f),
+                                            uncheckedThumbColor = colors.danger,
+                                            uncheckedTrackColor = colors.danger.copy(alpha = 0.3f)
                                         )
                                     )
                                     Text(
                                         text = if (isBlocked) "BLOCKED" else "ALLOWED",
-                                        color = if (isBlocked) Color(0xFFEF4444) else Color(0xFF10B981),
+                                        color = if (isBlocked) colors.danger else colors.success,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold
                                     )

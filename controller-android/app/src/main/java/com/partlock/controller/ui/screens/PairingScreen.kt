@@ -18,7 +18,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.partlock.controller.data.AccountManager
 import com.partlock.controller.network.ControllerApiClient
-import com.partlock.controller.ui.InAppLogViewerDialog
+import com.partlock.controller.ui.components.GlassButton
+import com.partlock.controller.ui.components.GlassButtonVariant
+import com.partlock.controller.ui.components.GlassCard
+import com.partlock.controller.ui.theme.LiquidGlassTheme
 import com.partlock.controller.utils.AppLogger
 
 @Composable
@@ -30,38 +33,28 @@ fun PairingScreen(
     onDeviceUnpaired: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val colors = LiquidGlassTheme.colors
     val activeAccount = accountManager.getActiveAccount()
 
     var pinInput by remember { mutableStateOf("") }
-    var serverUrlInput by remember(activeAccount?.id) {
-        mutableStateOf(activeAccount?.serverUrl ?: apiClient.serverUrl)
-    }
     var isPairing by remember { mutableStateOf(false) }
-    var pingStatus by remember { mutableStateOf<String?>(null) }
-    var isPingSuccess by remember { mutableStateOf(false) }
-    var isTestingConnection by remember { mutableStateOf(false) }
-    var showLogsDialog by remember { mutableStateOf(false) }
     var showDisconnectDialog by remember { mutableStateOf(false) }
     var isDisconnecting by remember { mutableStateOf(false) }
-
-    if (showLogsDialog) {
-        InAppLogViewerDialog(onDismiss = { showLogsDialog = false })
-    }
 
     if (showDisconnectDialog && !currentDeviceId.isNullOrEmpty()) {
         AlertDialog(
             onDismissRequest = { if (!isDisconnecting) showDisconnectDialog = false },
             title = {
-                Text("Unpair & Wipe Server Records?", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Unpair & Wipe Server Records?", color = colors.textPrimary, fontWeight = FontWeight.Bold)
             },
             text = {
                 Text(
                     "This will disconnect device $currentDeviceId and permanently purge all stored data, policies, and locks from the server.",
-                    color = Color(0xFFCBD5E1)
+                    color = colors.textSecondary
                 )
             },
             confirmButton = {
-                Button(
+                GlassButton(
                     onClick = {
                         isDisconnecting = true
                         apiClient.disconnectAndWipeDevice(currentDeviceId) { success, err ->
@@ -84,7 +77,7 @@ fun PairingScreen(
                         }
                     },
                     enabled = !isDisconnecting,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
+                    variant = GlassButtonVariant.Danger
                 ) {
                     Text(if (isDisconnecting) "Wiping..." else "Unpair & Wipe")
                 }
@@ -94,10 +87,10 @@ fun PairingScreen(
                     onClick = { showDisconnectDialog = false },
                     enabled = !isDisconnecting
                 ) {
-                    Text("Cancel", color = Color(0xFF94A3B8))
+                    Text("Cancel", color = colors.textMuted)
                 }
             },
-            containerColor = Color(0xFF1E293B)
+            containerColor = colors.surfaceGlassLight
         )
     }
 
@@ -108,127 +101,31 @@ fun PairingScreen(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Server URL Configuration Card for Active Account
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Server Address (${activeAccount?.name ?: "Active Account"})",
-                        color = Color.White,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (pingStatus != null) {
-                        Text(
-                            text = pingStatus!!,
-                            color = if (isPingSuccess) Color(0xFF10B981) else Color(0xFFEF4444),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    "Set backend address (e.g. http://192.168.1.50:3001 or cloud server).",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 12.sp
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = serverUrlInput,
-                    onValueChange = { serverUrlInput = it },
-                    label = { Text("Server URL") },
-                    placeholder = { Text("http(s)://example.com", color = Color(0xFF64748B)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFF10B981),
-                        unfocusedBorderColor = Color(0xFF334155),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White
-                    )
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            isTestingConnection = true
-                            pingStatus = "Pinging..."
-                            apiClient.testConnection(serverUrlInput) { success, latency ->
-                                isTestingConnection = false
-                                isPingSuccess = success
-                                pingStatus = if (success) "Online (${latency}ms)" else "Unreachable"
-                            }
-                        },
-                        enabled = !isTestingConnection && serverUrlInput.isNotBlank(),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF38BDF8)),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (isTestingConnection) "Pinging..." else "Test Connection", fontSize = 12.sp)
-                    }
-
-                    Button(
-                        onClick = {
-                            val trimmedUrl = serverUrlInput.trim().trimEnd('/')
-                            apiClient.updateActiveAccount(trimmedUrl, activeAccount?.authToken, activeAccount?.clientPublicKey)
-                            val cur = accountManager.getActiveAccount()
-                            if (cur != null) {
-                                val updated = cur.copy(serverUrl = trimmedUrl)
-                                accountManager.updateAccount(updated)
-                            }
-                            pingStatus = "Saved"
-                            isPingSuccess = true
-                            Toast.makeText(context, "Server address updated for ${cur?.name ?: "account"}!", Toast.LENGTH_SHORT).show()
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Save & Apply", fontSize = 12.sp)
-                    }
-                }
-            }
-        }
-
         // 6-Digit PIN Pairing Card (Zero Backdoor - Cryptographic Mutual Verification Only)
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
+        GlassCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Icon(
                     Icons.Default.QrCode,
                     contentDescription = null,
-                    tint = Color(0xFF10B981),
+                    tint = colors.primary,
                     modifier = Modifier.size(48.dp)
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     "Pair with 6-Digit PIN",
-                    color = Color.White,
+                    color = colors.textPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     "Ask your partner to tap 'Generate Pairing PIN' in their app and enter the 6 digits below.",
-                    color = Color(0xFF94A3B8),
+                    color = colors.textMuted,
                     fontSize = 13.sp,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
@@ -237,7 +134,7 @@ fun PairingScreen(
                 OutlinedTextField(
                     value = pinInput,
                     onValueChange = { if (it.length <= 6) pinInput = it },
-                    placeholder = { Text("e.g. 849201", color = Color(0xFF64748B)) },
+                    placeholder = { Text("e.g. 849201", color = colors.textMuted) },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     textStyle = LocalTextStyle.current.copy(
@@ -245,26 +142,28 @@ fun PairingScreen(
                         fontWeight = FontWeight.Bold,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         letterSpacing = 6.sp,
-                        color = Color(0xFF10B981)
+                        color = colors.primary
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFF10B981),
-                        unfocusedBorderColor = Color(0xFF334155)
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.borderGradientStart.copy(alpha = 0.35f),
+                        focusedTextColor = colors.primary,
+                        unfocusedTextColor = colors.primary
                     )
                 )
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                Button(
+                GlassButton(
                     onClick = {
-                        val currentUrl = (serverUrlInput.ifBlank { apiClient.serverUrl }).trim().trimEnd('/')
+                        val currentUrl = (activeAccount?.serverUrl ?: apiClient.serverUrl).trim().trimEnd('/')
                         if (currentUrl.isBlank()) {
-                            Toast.makeText(context, "Please configure Server URL first!", Toast.LENGTH_SHORT).show()
-                            return@Button
+                            Toast.makeText(context, "Please configure Server URL in Settings first!", Toast.LENGTH_SHORT).show()
+                            return@GlassButton
                         }
                         if (pinInput.trim().length != 6) {
                             Toast.makeText(context, "Enter a valid 6-digit PIN", Toast.LENGTH_SHORT).show()
-                            return@Button
+                            return@GlassButton
                         }
                         if (apiClient.serverUrl != currentUrl) {
                             apiClient.updateServerUrl(currentUrl)
@@ -315,8 +214,7 @@ fun PairingScreen(
                         }
                     },
                     enabled = !isPairing && pinInput.length == 6,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                    variant = GlassButtonVariant.Primary,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(if (isPairing) "Verifying & Exchanging Keys..." else "Confirm Pairing & Exchange ECC Key")
@@ -325,23 +223,21 @@ fun PairingScreen(
         }
 
         // Cryptographic Fingerprint Card
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
+        GlassCard(
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Key, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Key, contentDescription = null, tint = colors.warning, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Controller Identity (ECC P-256)", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text("Controller Identity (ECC P-256)", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 val pubKey = activeAccount?.controllerPublicKey ?: ""
                 val fingerprint = if (pubKey.length > 28) pubKey.take(14) + "..." + pubKey.takeLast(14) else if (pubKey.isNotEmpty()) pubKey else "Generating..."
                 Text(
                     text = "Profile: ${activeAccount?.name ?: "Default"}\nPublic Key:\n$fingerprint",
-                    color = Color(0xFF94A3B8),
+                    color = colors.textMuted,
                     fontSize = 12.sp,
                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
                 )
@@ -349,35 +245,21 @@ fun PairingScreen(
                 val isLinked = !currentDeviceId.isNullOrEmpty()
                 Text(
                     text = "Status: ${if (isLinked) "Linked with device $currentDeviceId" else "Awaiting pairing"}",
-                    color = if (isLinked) Color(0xFF10B981) else Color(0xFFF59E0B),
+                    color = if (isLinked) colors.success else colors.warning,
                     fontSize = 12.sp
                 )
 
                 if (isLinked && !currentDeviceId.isNullOrEmpty()) {
                     Spacer(modifier = Modifier.height(12.dp))
-                    Button(
+                    GlassButton(
                         onClick = { showDisconnectDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
-                        shape = RoundedCornerShape(10.dp),
+                        variant = GlassButtonVariant.Danger,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Default.LinkOff, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Unpair & Wipe Server Data")
                     }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                OutlinedButton(
-                    onClick = { showLogsDialog = true },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF38BDF8)),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Terminal, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("View Live In-App Logs (Logcat)")
                 }
             }
         }

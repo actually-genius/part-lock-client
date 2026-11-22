@@ -25,6 +25,16 @@ class PreferencesManager(private val prefs: SharedPreferences) {
         private const val KEY_ALLOWED_PACKAGES = "allowed_packages"
         private const val KEY_BLOCKED_PACKAGES = "blocked_packages"
         private const val KEY_SESSION_NONCE = "session_nonce"
+        const val KEY_SELECTED_THEME = "selected_theme"
+        const val KEY_AUTO_SYNC_ENABLED = "auto_sync_enabled"
+        const val KEY_LAST_SYNCED_APPS_HASH = "last_synced_apps_hash"
+        const val KEY_LAST_SYNC_TIMESTAMP = "last_sync_timestamp"
+        const val KEY_SYNC_FREQUENCY_MINUTES = "sync_frequency_minutes"
+        const val KEY_LOCKDOWN_MODE = "lockdown_mode"
+        const val LOCKDOWN_MODE_APPS = "APPS_LOCKDOWN"
+        const val LOCKDOWN_MODE_FULL = "FULL_LOCKDOWN"
+        const val KEY_DISABLE_VPN_ON_LOCKDOWN = "disable_vpn_on_lockdown"
+        const val KEY_UPLOAD_APP_ICONS = "upload_app_icons"
 
         // Maximum lock duration: 3 Days (72 Hours)
         const val MAX_LOCK_DURATION_MS = 3L * 24 * 60 * 60 * 1000
@@ -45,9 +55,29 @@ class PreferencesManager(private val prefs: SharedPreferences) {
         get() = prefs.getString(KEY_SERVER_URL, "") ?: ""
         set(value) = prefs.edit().putString(KEY_SERVER_URL, value.trim().trimEnd('/')).apply()
 
+    var selectedTheme: String
+        get() = prefs.getString(KEY_SELECTED_THEME, "DARK_PURPLE") ?: "DARK_PURPLE"
+        set(value) = prefs.edit().putString(KEY_SELECTED_THEME, value).apply()
+
     var isPaired: Boolean
         get() = prefs.getBoolean(KEY_IS_PAIRED, false)
         set(value) = prefs.edit().putBoolean(KEY_IS_PAIRED, value).apply()
+
+    var autoSyncEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_SYNC_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_SYNC_ENABLED, value).apply()
+
+    var lastSyncedAppsHash: String?
+        get() = prefs.getString(KEY_LAST_SYNCED_APPS_HASH, null)
+        set(value) = prefs.edit().putString(KEY_LAST_SYNCED_APPS_HASH, value).apply()
+
+    var lastSyncTimestamp: Long
+        get() = prefs.getLong(KEY_LAST_SYNC_TIMESTAMP, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_SYNC_TIMESTAMP, value).apply()
+
+    var syncFrequencyMinutes: Int
+        get() = prefs.getInt(KEY_SYNC_FREQUENCY_MINUTES, 15)
+        set(value) = prefs.edit().putInt(KEY_SYNC_FREQUENCY_MINUTES, value).apply()
 
     var clientPrivateKey: String?
         get() = prefs.getString(KEY_CLIENT_PRIV_KEY, null)
@@ -204,4 +234,34 @@ class PreferencesManager(private val prefs: SharedPreferences) {
             .remove(KEY_CONTROLLER_AUTH_TOKENS)
             .apply()
     }
+
+    var lockdownMode: String
+        get() {
+            val mode = prefs.getString(KEY_LOCKDOWN_MODE, LOCKDOWN_MODE_APPS) ?: LOCKDOWN_MODE_APPS
+            return if (mode.equals("FULL", ignoreCase = true) || mode.equals(LOCKDOWN_MODE_FULL, ignoreCase = true)) {
+                LOCKDOWN_MODE_FULL
+            } else {
+                LOCKDOWN_MODE_APPS
+            }
+        }
+        set(value) = prefs.edit().putString(KEY_LOCKDOWN_MODE, value).apply()
+
+    fun isFullLockdown(): Boolean = lockdownMode == LOCKDOWN_MODE_FULL
+    fun isAppsLockdown(): Boolean = !isFullLockdown()
+
+    fun setLockdownModeSafely(mode: String): Boolean {
+        if (isLocked) {
+            return false // Locked: cannot switch modes while lockdown is active!
+        }
+        lockdownMode = mode
+        return true
+    }
+
+    var disableVpnOnLockdown: Boolean
+        get() = prefs.getBoolean(KEY_DISABLE_VPN_ON_LOCKDOWN, false)
+        set(value) = prefs.edit().putBoolean(KEY_DISABLE_VPN_ON_LOCKDOWN, value).apply()
+
+    var uploadAppIcons: Boolean
+        get() = prefs.getBoolean(KEY_UPLOAD_APP_ICONS, true)
+        set(value) = prefs.edit().putBoolean(KEY_UPLOAD_APP_ICONS, value).apply()
 }

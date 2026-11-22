@@ -30,11 +30,19 @@ import com.partlock.controller.data.model.ControllerAccount
 import com.partlock.controller.network.ControllerApiClient
 import com.partlock.controller.network.DeviceApp
 import com.partlock.controller.network.TamperAlert
-import com.partlock.controller.ui.InAppLogViewerDialog
+import com.partlock.controller.sync.ControllerSyncManager
+import com.partlock.controller.ui.components.GlassButton
+import com.partlock.controller.ui.components.GlassButtonVariant
+import com.partlock.controller.ui.components.GlassCard
+import com.partlock.controller.ui.components.GlassTopBar
 import com.partlock.controller.ui.screens.AlertsScreen
 import com.partlock.controller.ui.screens.AppManagerScreen
 import com.partlock.controller.ui.screens.FocusControlScreen
 import com.partlock.controller.ui.screens.PairingScreen
+import com.partlock.controller.ui.settings.SettingsScreen
+import com.partlock.controller.ui.theme.AppTheme
+import com.partlock.controller.ui.theme.LiquidGlassTheme
+import com.partlock.controller.ui.theme.PartLockTheme
 import com.partlock.controller.utils.AppLogger
 
 class MainActivity : ComponentActivity() {
@@ -46,6 +54,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         accountManager = AccountManager(this)
         apiClient = ControllerApiClient(this)
+        ControllerSyncManager.initialize(application, apiClient, accountManager)
 
         // Initialize session with active account credentials
         val activeAccount = accountManager.getActiveAccount()
@@ -61,12 +70,19 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            ControllerAppUI(
-                accountManager = accountManager,
-                apiClient = apiClient,
-                onShowTamperNotification = ::showTamperNotification
-            )
+            PartLockTheme(selectedTheme = AppTheme.fromString(accountManager.selectedTheme)) {
+                ControllerAppUI(
+                    accountManager = accountManager,
+                    apiClient = apiClient,
+                    onShowTamperNotification = ::showTamperNotification
+                )
+            }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ControllerSyncManager.getInstance(this).onForegroundResume()
     }
 
     private fun showTamperNotification(alert: TamperAlert) {
@@ -91,6 +107,7 @@ fun ControllerAppUI(
     onShowTamperNotification: (TamperAlert) -> Unit
 ) {
     val context = LocalContext.current
+    val colors = LiquidGlassTheme.colors
     var accounts by remember { mutableStateOf(accountManager.getAccounts()) }
     var activeAccount by remember { mutableStateOf(accountManager.getActiveAccount()) }
 
@@ -106,8 +123,29 @@ fun ControllerAppUI(
 
     var showAccountSheet by remember { mutableStateOf(false) }
     var showAddAccountDialog by remember { mutableStateOf(false) }
-    var showServerSettingsDialog by remember { mutableStateOf(false) }
-    var showLogsDialog by remember { mutableStateOf(false) }
+    var showSettingsScreen by remember { mutableStateOf(false) }
+
+    if (showSettingsScreen) {
+        SettingsScreen(
+            accountManager = accountManager,
+            apiClient = apiClient,
+            activeAccount = activeAccount,
+            onBack = {
+                showSettingsScreen = false
+                activeAccount = accountManager.getActiveAccount()
+                accounts = accountManager.getAccounts()
+            },
+            onForceRefresh = {
+                val curId = deviceId
+                if (!curId.isNullOrEmpty()) {
+                    apiClient.fetchDevice(curId) { dev ->
+                        if (dev != null) apiClient.onDeviceStateUpdated?.invoke(dev)
+                    }
+                }
+            }
+        )
+        return
+    }
 
     // Clean state reset and account switch lifecycle
     val switchActiveAccount: (ControllerAccount) -> Unit = { targetAccount ->
@@ -263,13 +301,13 @@ fun ControllerAppUI(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            GlassTopBar(
                 title = {
                     Surface(
                         onClick = { showAccountSheet = true },
                         shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFF1E293B),
-                        border = BorderStroke(1.dp, Color(0xFF334155))
+                        color = colors.surfaceGlassLight,
+                        border = colors.glassBorderStroke
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -278,7 +316,7 @@ fun ControllerAppUI(
                             Icon(
                                 imageVector = Icons.Default.AccountCircle,
                                 contentDescription = null,
-                                tint = Color(0xFF10B981),
+                                tint = colors.primary,
                                 modifier = Modifier.size(22.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -287,13 +325,13 @@ fun ControllerAppUI(
                                     text = activeAccount?.name ?: "No Account",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp,
-                                    color = Color.White,
+                                    color = colors.textPrimary,
                                     maxLines = 1
                                 )
                                 Text(
                                     text = parseHostFromUrl(activeAccount?.serverUrl ?: ""),
                                     fontSize = 11.sp,
-                                    color = Color(0xFF94A3B8),
+                                    color = colors.textMuted,
                                     maxLines = 1
                                 )
                             }
@@ -301,38 +339,27 @@ fun ControllerAppUI(
                             Icon(
                                 imageVector = Icons.Default.ArrowDropDown,
                                 contentDescription = "Switch Account",
-                                tint = Color(0xFF94A3B8),
+                                tint = colors.textMuted,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
                     }
                 },
                 actions = {
-                    IconButton(onClick = { showLogsDialog = true }) {
-                        Icon(
-                            imageVector = Icons.Default.Terminal,
-                            contentDescription = "Live In-App Logs",
-                            tint = Color(0xFF38BDF8)
-                        )
-                    }
-                    IconButton(onClick = { showServerSettingsDialog = true }) {
+                    IconButton(onClick = { showSettingsScreen = true }) {
                         Icon(
                             imageVector = Icons.Default.Settings,
-                            contentDescription = "Server Settings",
-                            tint = Color(0xFF94A3B8)
+                            contentDescription = "Settings",
+                            tint = colors.primary
                         )
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color(0xFF0F172A),
-                    titleContentColor = Color.White
-                )
+                }
             )
         },
         bottomBar = {
             NavigationBar(
-                containerColor = Color(0xFF0F172A),
-                contentColor = Color.White
+                containerColor = colors.surfaceGlass.copy(alpha = 0.95f),
+                contentColor = colors.textPrimary
             ) {
                 NavigationBarItem(
                     selected = selectedTab == 0,
@@ -340,11 +367,11 @@ fun ControllerAppUI(
                     icon = { Icon(Icons.Default.Shield, contentDescription = "Control") },
                     label = { Text("Control") },
                     colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = Color(0xFF10B981),
-                        selectedTextColor = Color(0xFF10B981),
-                        unselectedIconColor = Color(0xFF64748B),
-                        unselectedTextColor = Color(0xFF64748B),
-                        indicatorColor = Color(0xFF10B981).copy(alpha = 0.15f)
+                        selectedIconColor = colors.primary,
+                        selectedTextColor = colors.primary,
+                        unselectedIconColor = colors.textMuted,
+                        unselectedTextColor = colors.textMuted,
+                        indicatorColor = colors.accentSubtle
                     )
                 )
                 NavigationBarItem(
@@ -353,11 +380,11 @@ fun ControllerAppUI(
                     icon = { Icon(Icons.Default.Apps, contentDescription = "Apps") },
                     label = { Text("Apps") },
                     colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = Color(0xFF10B981),
-                        selectedTextColor = Color(0xFF10B981),
-                        unselectedIconColor = Color(0xFF64748B),
-                        unselectedTextColor = Color(0xFF64748B),
-                        indicatorColor = Color(0xFF10B981).copy(alpha = 0.15f)
+                        selectedIconColor = colors.primary,
+                        selectedTextColor = colors.primary,
+                        unselectedIconColor = colors.textMuted,
+                        unselectedTextColor = colors.textMuted,
+                        indicatorColor = colors.accentSubtle
                     )
                 )
                 NavigationBarItem(
@@ -367,7 +394,7 @@ fun ControllerAppUI(
                         BadgedBox(
                             badge = {
                                 if (alerts.isNotEmpty()) {
-                                    Badge(containerColor = Color(0xFFEF4444)) {
+                                    Badge(containerColor = colors.error) {
                                         Text("${alerts.size}", fontSize = 10.sp)
                                     }
                                 }
@@ -378,11 +405,11 @@ fun ControllerAppUI(
                     },
                     label = { Text("Alerts") },
                     colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = Color(0xFFEF4444),
-                        selectedTextColor = Color(0xFFEF4444),
-                        unselectedIconColor = Color(0xFF64748B),
-                        unselectedTextColor = Color(0xFF64748B),
-                        indicatorColor = Color(0xFFEF4444).copy(alpha = 0.15f)
+                        selectedIconColor = colors.error,
+                        selectedTextColor = colors.error,
+                        unselectedIconColor = colors.textMuted,
+                        unselectedTextColor = colors.textMuted,
+                        indicatorColor = colors.error.copy(alpha = 0.15f)
                     )
                 )
                 NavigationBarItem(
@@ -391,20 +418,20 @@ fun ControllerAppUI(
                     icon = { Icon(Icons.Default.Link, contentDescription = "Pairing") },
                     label = { Text("Pairing") },
                     colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = Color(0xFF10B981),
-                        selectedTextColor = Color(0xFF10B981),
-                        unselectedIconColor = Color(0xFF64748B),
-                        unselectedTextColor = Color(0xFF64748B),
-                        indicatorColor = Color(0xFF10B981).copy(alpha = 0.15f)
+                        selectedIconColor = colors.primary,
+                        selectedTextColor = colors.primary,
+                        unselectedIconColor = colors.textMuted,
+                        unselectedTextColor = colors.textMuted,
+                        indicatorColor = colors.accentSubtle
                     )
                 )
             }
         },
-        containerColor = Color(0xFF020617)
+        containerColor = colors.background
     ) { innerPadding ->
         Surface(
             modifier = Modifier.padding(innerPadding),
-            color = Color(0xFF020617)
+            color = colors.background
         ) {
             when (selectedTab) {
                 0 -> FocusControlScreen(
@@ -420,7 +447,7 @@ fun ControllerAppUI(
                         lockedAt = lAt
                         expiresAt = expAt
                     },
-                    onOpenSettings = { showServerSettingsDialog = true },
+                    onOpenSettings = { showSettingsScreen = true },
                     onDeviceSelected = { id ->
                         deviceId = id
                     }
@@ -466,9 +493,6 @@ fun ControllerAppUI(
         }
     }
 
-    if (showLogsDialog) {
-        InAppLogViewerDialog(onDismiss = { showLogsDialog = false })
-    }
 
     // Modal Bottom Sheet for Account Selection
     if (showAccountSheet) {
@@ -512,27 +536,7 @@ fun ControllerAppUI(
         )
     }
 
-    // Server Settings Dialog for Current Active Account
-    if (showServerSettingsDialog) {
-        ServerSettingsDialog(
-            currentUrl = activeAccount?.serverUrl ?: apiClient.serverUrl,
-            apiClient = apiClient,
-            onDismiss = { showServerSettingsDialog = false },
-            onSave = { newUrl ->
-                val trimmed = newUrl.trim().trimEnd('/')
-                apiClient.updateAccountSession(trimmed, activeAccount?.authToken)
-                val cur = accountManager.getActiveAccount()
-                if (cur != null) {
-                    val updated = cur.copy(serverUrl = trimmed)
-                    accountManager.updateAccount(updated)
-                    activeAccount = updated
-                    accounts = accountManager.getAccounts()
-                }
-                showServerSettingsDialog = false
-                Toast.makeText(context, "Server updated for active account", Toast.LENGTH_SHORT).show()
-            }
-        )
-    }
+
 }
 
 /**
@@ -548,10 +552,12 @@ fun AccountSelectionSheet(
     onDeleteAccount: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = LiquidGlassTheme.colors
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0F172A),
-        dragHandle = { BottomSheetDefaults.DragHandle(color = Color(0xFF64748B)) }
+        containerColor = colors.surfaceGlassLight,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = colors.textMuted) }
     ) {
         Column(
             modifier = Modifier
@@ -566,13 +572,13 @@ fun AccountSelectionSheet(
             ) {
                 Text(
                     text = "Controller Accounts",
-                    color = Color.White,
+                    color = colors.textPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = "${accounts.size} profiles",
-                    color = Color(0xFF94A3B8),
+                    color = colors.textMuted,
                     fontSize = 12.sp
                 )
             }
@@ -596,11 +602,10 @@ fun AccountSelectionSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            OutlinedButton(
+            GlassButton(
                 onClick = onAddNewAccount,
+                variant = GlassButtonVariant.Outlined,
                 modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF10B981)),
-                border = BorderStroke(1.dp, Color(0xFF10B981)),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -622,53 +627,51 @@ fun AccountItemCard(
     onSelect: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Card(
+    val colors = LiquidGlassTheme.colors
+
+    GlassCard(
         onClick = onSelect,
+        glowEffect = isSelected,
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) Color(0xFF10B981).copy(alpha = 0.15f) else Color(0xFF1E293B)
-        ),
-        border = if (isSelected) BorderStroke(1.dp, Color(0xFF10B981)) else null,
+        contentPadding = 14.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             RadioButton(
                 selected = isSelected,
                 onClick = onSelect,
                 colors = RadioButtonDefaults.colors(
-                    selectedColor = Color(0xFF10B981),
-                    unselectedColor = Color(0xFF64748B)
+                    selectedColor = colors.primary,
+                    unselectedColor = colors.textMuted
                 )
             )
             Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = account.name,
-                    color = Color.White,
+                    color = colors.textPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
                     text = account.serverUrl,
-                    color = Color(0xFF94A3B8),
+                    color = colors.textMuted,
                     fontSize = 12.sp
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 if (!account.pairedDeviceId.isNullOrEmpty()) {
                     Text(
                         text = "Paired: ${account.pairedDeviceName ?: account.pairedDeviceId}",
-                        color = Color(0xFF10B981),
+                        color = colors.success,
                         fontSize = 11.sp
                     )
                 } else {
                     Text(
                         text = "Not paired",
-                        color = Color(0xFFF59E0B),
+                        color = colors.warning,
                         fontSize = 11.sp
                     )
                 }
@@ -678,7 +681,7 @@ fun AccountItemCard(
                     Icon(
                         imageVector = Icons.Default.DeleteOutline,
                         contentDescription = "Delete Account",
-                        tint = Color(0xFFEF4444)
+                        tint = colors.error
                     )
                 }
             }
@@ -695,21 +698,22 @@ fun AddAccountDialog(
     onDismiss: () -> Unit,
     onCreateAccount: (name: String, serverUrl: String) -> Unit
 ) {
+    val colors = LiquidGlassTheme.colors
     var accountName by remember { mutableStateOf("") }
     var serverUrl by remember { mutableStateOf(defaultServerUrl) }
     var nameError by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF1E293B),
+        containerColor = colors.surfaceGlassLight,
         title = {
-            Text("Add New Account", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("Add New Account", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     "Each account gets an isolated P-256 ECC keypair and separate device pairing credentials.",
-                    color = Color(0xFF94A3B8),
+                    color = colors.textMuted,
                     fontSize = 12.sp
                 )
                 OutlinedTextField(
@@ -722,10 +726,12 @@ fun AddAccountDialog(
                     isError = nameError,
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFF10B981),
-                        unfocusedBorderColor = Color(0xFF334155),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.borderGradientStart.copy(alpha = 0.35f),
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
+                        focusedLabelColor = colors.primary,
+                        unfocusedLabelColor = colors.textMuted
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -733,124 +739,42 @@ fun AddAccountDialog(
                     value = serverUrl,
                     onValueChange = { serverUrl = it },
                     label = { Text("Server URL") },
-                    placeholder = { Text("http(s)://example.com", color = Color(0xFF64748B)) },
+                    placeholder = { Text("http(s)://example.com", color = colors.textMuted) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFF10B981),
-                        unfocusedBorderColor = Color(0xFF334155),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.borderGradientStart.copy(alpha = 0.35f),
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
+                        focusedLabelColor = colors.primary,
+                        unfocusedLabelColor = colors.textMuted
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         },
         confirmButton = {
-            Button(
+            GlassButton(
                 onClick = {
                     if (accountName.isBlank()) {
                         nameError = true
-                        return@Button
+                        return@GlassButton
                     }
                     onCreateAccount(accountName.trim(), serverUrl.trim().trimEnd('/'))
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                variant = GlassButtonVariant.Primary
             ) {
                 Text("Create Account")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Color(0xFF94A3B8))
+                Text("Cancel", color = colors.textMuted)
             }
         }
     )
 }
 
-/**
- * Server Settings Dialog.
- */
-@Composable
-fun ServerSettingsDialog(
-    currentUrl: String,
-    apiClient: ControllerApiClient,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit
-) {
-    var urlInput by remember { mutableStateOf(currentUrl) }
-    var pingStatus by remember { mutableStateOf<String?>(null) }
-    var isPingSuccess by remember { mutableStateOf(false) }
-    var isTesting by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF1E293B),
-        title = {
-            Text("Server Address Settings", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "Set the backend IP or domain for the active account.",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 13.sp
-                )
-                OutlinedTextField(
-                    value = urlInput,
-                    onValueChange = { urlInput = it },
-                    label = { Text("Server URL") },
-                    placeholder = { Text("http(s)://example.com", color = Color(0xFF64748B)) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFF10B981),
-                        unfocusedBorderColor = Color(0xFF334155),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White
-                    )
-                )
-
-                if (pingStatus != null) {
-                    Text(
-                        text = pingStatus!!,
-                        color = if (isPingSuccess) Color(0xFF10B981) else Color(0xFFEF4444),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        isTesting = true
-                        pingStatus = "Testing connection..."
-                        apiClient.testConnection(urlInput) { success, latency ->
-                            isTesting = false
-                            isPingSuccess = success
-                            pingStatus = if (success) "Online (${latency}ms)" else "Unreachable"
-                        }
-                    },
-                    enabled = !isTesting && urlInput.isNotBlank(),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF38BDF8)),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text(if (isTesting) "Pinging..." else "Test Connection", fontSize = 12.sp)
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSave(urlInput) },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
-            ) {
-                Text("Save & Apply")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Color(0xFF94A3B8))
-            }
-        }
-    )
-}
 
 /**
  * Utility function to parse hostname and port from a URL string.

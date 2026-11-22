@@ -24,12 +24,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.partlock.controller.ui.theme.LiquidGlassTheme
 import com.partlock.controller.utils.AppLogger
 import com.partlock.controller.utils.LogEntry
 
 @Composable
 fun InAppLogViewerDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val colors = LiquidGlassTheme.colors
     val logs by AppLogger.logs.collectAsState()
     val listState = rememberLazyListState()
 
@@ -55,7 +57,8 @@ fun InAppLogViewerDialog(onDismiss: () -> Unit) {
                 .fillMaxSize()
                 .padding(16.dp),
             shape = RoundedCornerShape(16.dp),
-            color = Color(0xFF0F172A),
+            color = colors.background,
+            border = colors.glassBorderStroke,
             tonalElevation = 8.dp
         ) {
             Column(
@@ -73,19 +76,19 @@ fun InAppLogViewerDialog(onDismiss: () -> Unit) {
                         Icon(
                             imageVector = Icons.Default.Terminal,
                             contentDescription = null,
-                            tint = Color(0xFF38BDF8),
+                            tint = colors.primary,
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Live Controller Logs (${filteredLogs.size})",
-                            color = Color.White,
+                            color = colors.textPrimary,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color(0xFF94A3B8))
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = colors.textMuted)
                     }
                 }
 
@@ -114,17 +117,17 @@ fun InAppLogViewerDialog(onDismiss: () -> Unit) {
                                             else -> lvl
                                         },
                                         fontSize = 11.sp,
-                                        color = if (selected) Color.White else Color(0xFF94A3B8)
+                                        color = if (selected) Color.White else colors.textMuted
                                     )
                                 },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = when (lvl) {
-                                        "E" -> Color(0xFFEF4444)
-                                        "W" -> Color(0xFFF59E0B)
-                                        "I" -> Color(0xFF10B981)
-                                        else -> Color(0xFF334155)
+                                        "E" -> colors.error
+                                        "W" -> colors.warning
+                                        "I" -> colors.success
+                                        else -> colors.primary
                                     },
-                                    containerColor = Color(0xFF1E293B)
+                                    containerColor = colors.surfaceGlassLight
                                 )
                             )
                         }
@@ -139,7 +142,7 @@ fun InAppLogViewerDialog(onDismiss: () -> Unit) {
                                 Toast.makeText(context, "Copied logs to clipboard", Toast.LENGTH_SHORT).show()
                             }
                         ) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Logs", tint = Color(0xFF38BDF8), modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Logs", tint = colors.primary, modifier = Modifier.size(20.dp))
                         }
                         IconButton(
                             onClick = {
@@ -147,7 +150,7 @@ fun InAppLogViewerDialog(onDismiss: () -> Unit) {
                                 Toast.makeText(context, "Logs cleared", Toast.LENGTH_SHORT).show()
                             }
                         ) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = "Clear Logs", tint = Color(0xFFF43F5E), modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "Clear Logs", tint = colors.error, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -159,13 +162,13 @@ fun InAppLogViewerDialog(onDismiss: () -> Unit) {
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(Color(0xFF020617), RoundedCornerShape(12.dp))
+                        .background(colors.surfaceGlass, RoundedCornerShape(12.dp))
                         .padding(10.dp)
                 ) {
                     if (filteredLogs.isEmpty()) {
                         Text(
                             text = "No logs recorded yet.",
-                            color = Color(0xFF64748B),
+                            color = colors.textMuted,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 12.sp,
                             modifier = Modifier.align(Alignment.Center)
@@ -188,18 +191,19 @@ fun InAppLogViewerDialog(onDismiss: () -> Unit) {
 
 @Composable
 fun ControllerLogRow(log: LogEntry) {
+    val colors = LiquidGlassTheme.colors
     val levelColor = when (log.level) {
-        "E" -> Color(0xFFEF4444)
-        "W" -> Color(0xFFF59E0B)
-        "I" -> Color(0xFF10B981)
-        else -> Color(0xFF94A3B8)
+        "E" -> colors.error
+        "W" -> colors.warning
+        "I" -> colors.success
+        else -> colors.textMuted
     }
 
     Column(modifier = Modifier.padding(vertical = 2.dp)) {
         Row {
             Text(
                 text = "${log.timeFormatted} ",
-                color = Color(0xFF64748B),
+                color = colors.textMuted,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp
             )
@@ -212,7 +216,7 @@ fun ControllerLogRow(log: LogEntry) {
             )
             Text(
                 text = log.message,
-                color = Color.White,
+                color = colors.textPrimary,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp
             )
@@ -220,7 +224,7 @@ fun ControllerLogRow(log: LogEntry) {
         if (log.throwableMessage != null) {
             Text(
                 text = "  ↳ ${log.throwableMessage}",
-                color = Color(0xFFF87171),
+                color = colors.error,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
                 modifier = Modifier.padding(start = 16.dp)

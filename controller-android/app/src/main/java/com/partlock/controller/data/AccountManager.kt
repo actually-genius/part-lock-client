@@ -55,6 +55,12 @@ class AccountManager(
         const val KEY_ACCOUNTS = "accounts_json"
         const val KEY_ACTIVE_ACCOUNT_ID = "active_account_id"
         const val KEY_MIGRATED = "legacy_migrated"
+        const val KEY_SELECTED_THEME = "selected_theme"
+        const val KEY_DISPLAY_APP_ICONS = "display_app_icons"
+        const val KEY_AUTO_SYNC_ENABLED = "auto_sync_enabled"
+        const val KEY_AUTO_SYNC_FREQUENCY = "auto_sync_frequency"
+        const val KEY_DEFAULT_LOCKDOWN_MODE = "lockdown_mode"
+        const val KEY_DISABLE_VPN_ON_LOCKDOWN = "disable_vpn_on_lockdown"
         const val DEFAULT_SERVER_URL = ""
     }
 
@@ -72,6 +78,30 @@ class AccountManager(
     init {
         migrateOrInitialize()
     }
+
+    var selectedTheme: String
+        get() = prefs.getString(KEY_SELECTED_THEME, "DARK_PURPLE") ?: "DARK_PURPLE"
+        set(value) = prefs.edit().putString(KEY_SELECTED_THEME, value).apply()
+
+    var displayAppIcons: Boolean
+        get() = prefs.getBoolean(KEY_DISPLAY_APP_ICONS, true)
+        set(value) = prefs.edit().putBoolean(KEY_DISPLAY_APP_ICONS, value).apply()
+
+    var autoSyncEnabled: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_SYNC_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_SYNC_ENABLED, value).apply()
+
+    var autoSyncFrequencyMinutes: Int
+        get() = prefs.getInt(KEY_AUTO_SYNC_FREQUENCY, 15)
+        set(value) = prefs.edit().putInt(KEY_AUTO_SYNC_FREQUENCY, value).apply()
+
+    var defaultLockdownMode: String
+        get() = prefs.getString(KEY_DEFAULT_LOCKDOWN_MODE, "APPS_LOCKDOWN") ?: "APPS_LOCKDOWN"
+        set(value) = prefs.edit().putString(KEY_DEFAULT_LOCKDOWN_MODE, value).apply()
+
+    var disableVpnOnLockdown: Boolean
+        get() = prefs.getBoolean(KEY_DISABLE_VPN_ON_LOCKDOWN, false)
+        set(value) = prefs.edit().putBoolean(KEY_DISABLE_VPN_ON_LOCKDOWN, value).apply()
 
     /**
      * Checks if accounts exist. If not, checks for legacy preferences to migrate,

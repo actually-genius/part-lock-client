@@ -20,6 +20,7 @@ import com.partlock.client.receiver.BootReceiver
 import com.partlock.client.receiver.FailsafeAlarmReceiver
 import com.partlock.client.ui.LockOverlayManager
 import com.partlock.client.utils.EmergencyHelper
+import com.partlock.client.utils.VpnHelper
 import com.partlock.client.utils.XiaomiHelper
 import kotlinx.coroutines.*
 
@@ -71,6 +72,9 @@ class FocusEnforcementService : Service() {
             if (isLocked) {
                 scheduleFailsafeAlarm()
 
+                // Execute VPN disconnection behavior if configured
+                VpnHelper.handleVpnOnLockdown(this@FocusEnforcementService)
+
                 // Immediately inspect the foreground app when lock is activated
                 val currentPkg = getForegroundPackageName()
                 val blocked = prefs.blockedPackages
@@ -81,16 +85,19 @@ class FocusEnforcementService : Service() {
                 if (shouldBlock && !EmergencyHelper.isEmergencyOrSystemPackage(this@FocusEnforcementService, currentPkg)) {
                     // User is currently using a restricted app right now — lock it immediately!
                     val remainingMillis = (prefs.expiresAt - System.currentTimeMillis()).coerceAtLeast(0L)
-                    overlayManager.show(currentPkg, remainingMillis, prefs.expiresAt)
-                } else {
-                    // Bring up the locked mode screen with the countdown timer
-                    val lockIntent = Intent(this@FocusEnforcementService, FocusLockActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    overlayManager.show(currentPkg, remainingMillis, prefs.expiresAt, prefs.lockdownMode)
+                } else if (prefs.isFullLockdown()) {
+                    // In Full Lockdown: if user is not in PartLock, bring up the locked mode screen
+                    if (!EmergencyHelper.isEmergencyDialerOrPartLock(this@FocusEnforcementService, currentPkg)) {
+                        val lockIntent = Intent(this@FocusEnforcementService, FocusLockActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        }
+                        try {
+                            startActivity(lockIntent)
+                        } catch (_: Exception) {}
                     }
-                    try {
-                        startActivity(lockIntent)
-                    } catch (_: Exception) {}
                 }
+                // In Apps Lockdown: PartLock management app remains interactive!
             } else {
                 cancelFailsafeAlarm()
                 overlayManager.hide()
@@ -212,7 +219,10 @@ class FocusEnforcementService : Service() {
 
                             // Tamper Detection: User attempting to force-stop or uninstall in settings
                             if (foregroundPkg == "com.android.settings") {
-                                if (!isTamperReportedForSettings) {
+                                if (VpnHelper.isVpnSettingsLaunchExpected()) {
+                                    // User was legitimately guided to settings for VPN disconnection
+                                    isTamperReportedForSettings = false
+                                } else if (!isTamperReportedForSettings) {
                                     isTamperReportedForSettings = true
                                     Log.w(TAG, "Tamper detected: Settings opened during active lock!")
                                     apiClient.reportTamperAlert(
@@ -272,7 +282,7 @@ class FocusEnforcementService : Service() {
 
         // 3. Pin continuous floating overlay over screen
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
-            overlayManager.show(blockedPackage, remainingMillis, prefs.expiresAt)
+            overlayManager.show(blockedPackage, remainingMillis, prefs.expiresAt, prefs.lockdownMode)
         } else {
             launchFullScreenLockIntent(blockedPackage)
         }

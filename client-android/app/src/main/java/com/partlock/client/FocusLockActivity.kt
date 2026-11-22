@@ -6,7 +6,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -27,6 +29,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.partlock.client.data.PreferencesManager
+import com.partlock.client.ui.components.GlassButton
+import com.partlock.client.ui.components.GlassButtonVariant
+import com.partlock.client.ui.components.GlassCard
+import com.partlock.client.ui.components.GlassBadge
+import com.partlock.client.ui.theme.AppTheme
+import com.partlock.client.ui.theme.LiquidGlassTheme
+import com.partlock.client.ui.theme.PartLockTheme
 import com.partlock.client.utils.EmergencyHelper
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -57,29 +66,32 @@ class FocusLockActivity : ComponentActivity() {
             }
         })
 
+        val initialTheme = AppTheme.fromString(prefs.selectedTheme)
         setContent {
-            FocusLockScreen(
-                prefs = prefs,
-                onHomeClicked = {
-                    val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-                        addCategory(Intent.CATEGORY_HOME)
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                    }
-                    startActivity(homeIntent)
-                    finish()
-                },
-                onEmergencyClicked = {
-                    EmergencyHelper.openEmergencyDialer(this@FocusLockActivity)
-                },
-                onLaunchAllowedApp = { pkg ->
-                    val launchIntent = packageManager.getLaunchIntentForPackage(pkg)
-                    if (launchIntent != null) {
-                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        startActivity(launchIntent)
+            PartLockTheme(selectedTheme = initialTheme) {
+                FocusLockScreen(
+                    prefs = prefs,
+                    onHomeClicked = {
+                        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                            addCategory(Intent.CATEGORY_HOME)
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                        }
+                        startActivity(homeIntent)
                         finish()
+                    },
+                    onEmergencyClicked = {
+                        EmergencyHelper.openEmergencyDialer(this@FocusLockActivity)
+                    },
+                    onLaunchAllowedApp = { pkg ->
+                        val launchIntent = packageManager.getLaunchIntentForPackage(pkg)
+                        if (launchIntent != null) {
+                            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(launchIntent)
+                            finish()
+                        }
                     }
-                }
-            )
+                )
+            }
         }
     }
 }
@@ -91,6 +103,7 @@ fun FocusLockScreen(
     onEmergencyClicked: () -> Unit,
     onLaunchAllowedApp: (String) -> Unit
 ) {
+    val colors = LiquidGlassTheme.colors
     var remainingMillis by remember { mutableStateOf(prefs.expiresAt - System.currentTimeMillis()) }
 
     LaunchedEffect(Unit) {
@@ -118,14 +131,7 @@ fun FocusLockScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF0F172A),
-                        Color(0xFF020617)
-                    )
-                )
-            )
+            .background(colors.background)
             .padding(24.dp)
     ) {
         Column(
@@ -140,13 +146,14 @@ fun FocusLockScreen(
                 Box(
                     modifier = Modifier
                         .size(90.dp)
-                        .background(Color(0xFF10B981).copy(alpha = 0.15f), CircleShape),
+                        .background(colors.accentSubtle, CircleShape)
+                        .border(androidx.compose.foundation.BorderStroke(1.5.dp, colors.accentGlow), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Shield,
                         contentDescription = "Shield",
-                        tint = Color(0xFF10B981),
+                        tint = colors.primary,
                         modifier = Modifier.size(50.dp)
                     )
                 }
@@ -155,7 +162,7 @@ fun FocusLockScreen(
 
                 Text(
                     text = "Study Focus Active",
-                    color = Color.White,
+                    color = colors.textPrimary,
                     fontSize = 28.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -164,26 +171,34 @@ fun FocusLockScreen(
 
                 Text(
                     text = "Distraction-free mode is enforced by your accountability controller.",
-                    color = Color(0xFF94A3B8),
+                    color = colors.textMuted,
                     fontSize = 15.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                val isFull = prefs.isFullLockdown()
+                GlassBadge(
+                    text = if (isFull) "FULL LOCKDOWN" else "APPS LOCKDOWN",
+                    accentColor = if (isFull) colors.error else colors.primary,
+                    backgroundColor = if (isFull) colors.error.copy(alpha = 0.15f) else colors.primary.copy(alpha = 0.15f)
+                )
             }
 
             // Countdown Timer Card
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B).copy(alpha = 0.8f)),
+            GlassCard(
+                glowEffect = true,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
                         text = "REMAINING FOCUS TIME",
-                        color = Color(0xFF64748B),
+                        color = colors.textMuted,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 1.sp
@@ -193,14 +208,14 @@ fun FocusLockScreen(
 
                     Text(
                         text = String.format("%02d:%02d:%02d", hours, minutes, seconds),
-                        color = Color(0xFF38BDF8),
+                        color = colors.primary,
                         fontSize = 42.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    HorizontalDivider(color = Color(0xFF334155))
+                    HorizontalDivider(color = colors.divider)
 
                     Spacer(modifier = Modifier.height(12.dp))
 
@@ -211,13 +226,13 @@ fun FocusLockScreen(
                         Icon(
                             imageVector = Icons.Default.Lock,
                             contentDescription = null,
-                            tint = Color(0xFF10B981),
+                            tint = colors.primary,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "3-Day Auto Fail-Safe: $expiryDateStr",
-                            color = Color(0xFF94A3B8),
+                            color = colors.textSecondary,
                             fontSize = 12.sp
                         )
                     }
@@ -233,7 +248,7 @@ fun FocusLockScreen(
                 ) {
                     Text(
                         text = "Allowed Applications",
-                        color = Color(0xFFE2E8F0),
+                        color = colors.textPrimary,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -243,14 +258,13 @@ fun FocusLockScreen(
                     ) {
                         items(allowedApps) { pkg ->
                             val cleanName = pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
-                            OutlinedButton(
+                            GlassButton(
                                 onClick = { onLaunchAllowedApp(pkg) },
+                                variant = GlassButtonVariant.Outlined,
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    contentColor = Color(0xFF38BDF8)
-                                )
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                             ) {
-                                Text(cleanName)
+                                Text(cleanName, fontSize = 13.sp)
                             }
                         }
                     }
@@ -263,18 +277,18 @@ fun FocusLockScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
+                GlassButton(
                     onClick = onHomeClicked,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF94A3B8))
+                    variant = GlassButtonVariant.Secondary,
+                    shape = RoundedCornerShape(12.dp)
                 ) {
                     Text("Return Home")
                 }
 
-                Button(
+                GlassButton(
                     onClick = onEmergencyClicked,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
+                    variant = GlassButtonVariant.Danger,
+                    shape = RoundedCornerShape(12.dp)
                 ) {
                     Icon(imageVector = Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))

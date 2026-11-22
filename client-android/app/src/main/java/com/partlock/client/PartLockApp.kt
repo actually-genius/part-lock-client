@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import com.partlock.client.sync.AutoSyncManager
 
 class PartLockApp : Application() {
 
@@ -20,6 +21,7 @@ class PartLockApp : Application() {
         super.onCreate()
         instance = this
         createNotificationChannels()
+        AutoSyncManager.initialize(this)
     }
 
     private fun createNotificationChannels() {

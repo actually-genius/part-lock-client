@@ -18,6 +18,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.partlock.client.data.PreferencesManager
 import com.partlock.client.utils.EmergencyHelper
 import java.text.SimpleDateFormat
 import java.util.*
@@ -28,6 +29,7 @@ class LockOverlayManager(private val context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var overlayView: View? = null
+    private var modeTextView: TextView? = null
     private var timerTextView: TextView? = null
     private var blockedPkgTextView: TextView? = null
     private var expiryTextView: TextView? = null
@@ -35,7 +37,12 @@ class LockOverlayManager(private val context: Context) {
 
     fun isShowing(): Boolean = isAdded
 
-    fun show(blockedPackage: String, remainingMillis: Long, expiresAt: Long = 0L) {
+    fun show(
+        blockedPackage: String,
+        remainingMillis: Long,
+        expiresAt: Long = 0L,
+        lockdownMode: String = PreferencesManager.LOCKDOWN_MODE_APPS
+    ) {
         mainHandler.post {
             try {
                 if (overlayView == null || !isAdded) {
@@ -60,15 +67,28 @@ class LockOverlayManager(private val context: Context) {
                     isAdded = true
                 }
 
-                updateDetails(blockedPackage, remainingMillis, expiresAt)
+                updateDetails(blockedPackage, remainingMillis, expiresAt, lockdownMode)
             } catch (e: Exception) {
                 isAdded = false
             }
         }
     }
 
-    fun updateDetails(blockedPackage: String, remainingMillis: Long, expiresAt: Long = 0L) {
+    fun updateDetails(
+        blockedPackage: String,
+        remainingMillis: Long,
+        expiresAt: Long = 0L,
+        lockdownMode: String = PreferencesManager.LOCKDOWN_MODE_APPS
+    ) {
         mainHandler.post {
+            val isFull = lockdownMode.contains("FULL", ignoreCase = true)
+            modeTextView?.text = if (isFull) "MODE: FULL LOCKDOWN" else "MODE: APPS LOCKDOWN"
+            modeTextView?.setTextColor(Color.parseColor(if (isFull) "#F43F5E" else "#38BDF8"))
+            (modeTextView?.background as? GradientDrawable)?.apply {
+                setColor(Color.parseColor(if (isFull) "#26F43F5E" else "#2038BDF8"))
+                setStroke(dp(1), Color.parseColor(if (isFull) "#60F43F5E" else "#4038BDF8"))
+            }
+
             val h = (remainingMillis / (1000 * 60 * 60)).coerceAtLeast(0)
             val m = ((remainingMillis / (1000 * 60)) % 60).coerceAtLeast(0)
             val s = ((remainingMillis / 1000) % 60).coerceAtLeast(0)
@@ -94,6 +114,7 @@ class LockOverlayManager(private val context: Context) {
             } finally {
                 isAdded = false
                 overlayView = null
+                modeTextView = null
                 timerTextView = null
                 blockedPkgTextView = null
                 expiryTextView = null
@@ -102,6 +123,14 @@ class LockOverlayManager(private val context: Context) {
     }
 
     private fun createOverlayView(): View {
+        val theme = com.partlock.client.ui.theme.ThemePreferences(context).getTheme()
+        val bgHex = when (theme) {
+            com.partlock.client.ui.theme.AppTheme.DARK_PURPLE -> "#FF0B0813"
+            com.partlock.client.ui.theme.AppTheme.CYAN -> "#FF05131A"
+            com.partlock.client.ui.theme.AppTheme.GREEN -> "#FF05170E"
+            com.partlock.client.ui.theme.AppTheme.RED -> "#FF170508"
+        }
+
         val root = object : FrameLayout(context) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                 if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
@@ -116,7 +145,7 @@ class LockOverlayManager(private val context: Context) {
                 return super.dispatchKeyEvent(event)
             }
         }.apply {
-            setBackgroundColor(Color.parseColor("#FF0F172A")) // Solid 100% opaque dark slate
+            setBackgroundColor(Color.parseColor(bgHex)) // Theme-aligned opaque backdrop
             isClickable = true
             isFocusable = true
             isFocusableInTouchMode = true
@@ -159,9 +188,31 @@ class LockOverlayManager(private val context: Context) {
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 13f
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(16))
+            setPadding(0, 0, 0, dp(12))
         }
         container.addView(subtitle)
+
+        // Mode Indicator Badge
+        modeTextView = TextView(context).apply {
+            text = "MODE: APPS LOCKDOWN"
+            setTextColor(Color.parseColor("#38BDF8"))
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.08f
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#2038BDF8"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor("#4038BDF8"))
+            }
+        }
+        container.addView(modeTextView)
+
+        val modeSpace = View(context).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(10))
+        }
+        container.addView(modeSpace)
 
         // Blocked app warning
         blockedPkgTextView = TextView(context).apply {

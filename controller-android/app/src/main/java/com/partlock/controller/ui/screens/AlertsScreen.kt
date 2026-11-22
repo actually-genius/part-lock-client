@@ -21,6 +21,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.partlock.controller.network.ControllerApiClient
 import com.partlock.controller.network.TamperAlert
+import com.partlock.controller.ui.components.GlassCard
+import com.partlock.controller.ui.components.GlassTopBar
+import com.partlock.controller.ui.theme.LiquidGlassTheme
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -32,18 +35,20 @@ fun AlertsScreen(
     alerts: List<TamperAlert>,
     onClearAlerts: () -> Unit
 ) {
+    val colors = LiquidGlassTheme.colors
+
     Scaffold(
         topBar = {
-            TopAppBar(
+            GlassTopBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Default.NotificationsActive,
                             contentDescription = null,
-                            tint = Color(0xFFEF4444)
+                            tint = colors.danger
                         )
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Tamper & Bypass Feed", fontWeight = FontWeight.Bold)
+                        Text("Tamper & Bypass Feed", fontWeight = FontWeight.Bold, color = colors.textPrimary)
                     }
                 },
                 actions = {
@@ -52,17 +57,13 @@ fun AlertsScreen(
                             apiClient.acknowledgeAlerts(deviceId)
                             onClearAlerts()
                         }) {
-                            Icon(Icons.Default.Check, contentDescription = "Clear Alerts", tint = Color(0xFF10B981))
+                            Icon(Icons.Default.Check, contentDescription = "Clear Alerts", tint = colors.success)
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color(0xFF0F172A),
-                    titleContentColor = Color.White
-                )
+                }
             )
         },
-        containerColor = Color(0xFF020617)
+        containerColor = colors.backdrop
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -79,22 +80,22 @@ fun AlertsScreen(
                         Box(
                             modifier = Modifier
                                 .size(70.dp)
-                                .background(Color(0xFF10B981).copy(alpha = 0.15f), CircleShape),
+                                .background(colors.success.copy(alpha = 0.15f), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.Default.Security,
                                 contentDescription = null,
-                                tint = Color(0xFF10B981),
+                                tint = colors.success,
                                 modifier = Modifier.size(36.dp)
                             )
                         }
                         Spacer(modifier = Modifier.height(14.dp))
-                        Text("All Secure — No Tamper Events", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Text("All Secure — No Tamper Events", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             "You will be alerted instantly if your partner attempts to bypass the lock or revoke permissions.",
-                            color = Color(0xFF94A3B8),
+                            color = colors.textSecondary,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(horizontal = 24.dp),
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -109,27 +110,26 @@ fun AlertsScreen(
                         val timeStr = SimpleDateFormat("h:mm:ss a, MMM d", Locale.getDefault())
                             .format(Date(alert.timestamp))
 
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E2E)),
+                        GlassCard(
+                            glowEffect = true,
+                            contentPadding = 16.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
+                                    .fillMaxWidth(),
                                 verticalAlignment = Alignment.Top
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .size(42.dp)
-                                        .background(Color(0xFFEF4444).copy(alpha = 0.2f), CircleShape),
+                                        .background(colors.danger.copy(alpha = 0.2f), CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         Icons.Default.Warning,
                                         contentDescription = null,
-                                        tint = Color(0xFFEF4444),
+                                        tint = colors.danger,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
@@ -143,13 +143,13 @@ fun AlertsScreen(
                                     ) {
                                         Text(
                                             text = formatAlertTitle(alert.alertType),
-                                            color = Color.White,
+                                            color = colors.textPrimary,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 15.sp
                                         )
                                         Text(
                                             text = timeStr,
-                                            color = Color(0xFF64748B),
+                                            color = colors.textTertiary,
                                             fontSize = 11.sp
                                         )
                                     }
@@ -158,7 +158,7 @@ fun AlertsScreen(
 
                                     Text(
                                         text = alert.details,
-                                        color = Color(0xFFCBD5E1),
+                                        color = colors.textSecondary,
                                         fontSize = 13.sp
                                     )
                                 }
