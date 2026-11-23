@@ -1,6 +1,6 @@
 # PartLock Android Client Applications
 
-#This Branch has been discontinued. please move to the main branch
+# This Branch has been discontinued. please move to the main branch
 
 This repository contains the native Android applications for the **PartLock** study accountability ecosystem:
 
