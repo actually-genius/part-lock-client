@@ -1,6 +1,7 @@
 package com.partlock.unified.dom
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -50,6 +51,10 @@ fun DomPairingScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var keyPairReady by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = true) {
+        onBack()
+    }
 
     LaunchedEffect(profile.id) {
         DomApiClient.ensureKeyPair(profile)

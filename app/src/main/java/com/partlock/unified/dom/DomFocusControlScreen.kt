@@ -1,6 +1,7 @@
 package com.partlock.unified.dom
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -46,6 +47,14 @@ fun DomFocusControlScreen(
     var isActionLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showUnlockConfirmDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showUnlockConfirmDialog) {
+        showUnlockConfirmDialog = false
+    }
+
+    BackHandler(enabled = !showUnlockConfirmDialog) {
+        onBack()
+    }
 
     // Duration selection (in hours)
     val durationOptions = listOf(0.25f, 0.5f, 1f, 2f, 4f, 8f, 24f, 72f)

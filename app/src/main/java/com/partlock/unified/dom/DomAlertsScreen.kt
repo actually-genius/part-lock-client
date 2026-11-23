@@ -1,6 +1,7 @@
 package com.partlock.unified.dom
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -44,6 +45,10 @@ fun DomAlertsScreen(
     var isLoading by remember { mutableStateOf(false) }
     var isAcking by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = true) {
+        onBack()
+    }
 
     fun loadAlerts() {
         if (!profile.isPaired || profile.pairedDeviceId.isNullOrBlank() || profile.authToken.isNullOrBlank()) {

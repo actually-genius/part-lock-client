@@ -1,6 +1,7 @@
 package com.partlock.unified.dom
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -57,6 +58,15 @@ fun DomRootScreen(
     var deviceDetail by remember { mutableStateOf<DomDeviceDetail?>(null) }
     var isLoading by remember { mutableStateOf(false) }
     var showUnpairDialog by remember { mutableStateOf(false) }
+
+    // Intercept back button to dismiss dialog or return to dashboard
+    BackHandler(enabled = showUnpairDialog) {
+        showUnpairDialog = false
+    }
+
+    BackHandler(enabled = !showUnpairDialog && currentScreen != DomSubScreen.DASHBOARD) {
+        currentScreen = DomSubScreen.DASHBOARD
+    }
 
     fun refreshDeviceStatus() {
         if (!profile.isPaired || profile.pairedDeviceId.isNullOrBlank() || profile.authToken.isNullOrBlank()) {

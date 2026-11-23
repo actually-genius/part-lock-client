@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Process
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -90,6 +91,16 @@ fun SubRootScreen(
     var syncedAppsCount by remember { mutableStateOf(0) }
     var isDisconnecting by remember { mutableStateOf(false) }
     var showDisconnectDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showDisconnectDialog) {
+        if (!isDisconnecting) {
+            showDisconnectDialog = false
+        }
+    }
+
+    BackHandler(enabled = !showDisconnectDialog && pairingCode != null) {
+        pairingCode = null
+    }
 
     if (showDisconnectDialog) {
         AlertDialog(

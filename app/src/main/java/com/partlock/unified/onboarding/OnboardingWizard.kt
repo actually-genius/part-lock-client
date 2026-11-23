@@ -1,7 +1,9 @@
 package com.partlock.unified.onboarding
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,7 +43,8 @@ fun OnboardingWizard(
     profileManager: ProfileManager,
     permissionChecker: PermissionChecker,
     onComplete: (Profile) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onCancel: (() -> Unit)? = null
 ) {
     var currentStep by remember { mutableStateOf(1) } // 1: Role, 2: Permissions, 3: Server
     var selectedRole by remember { mutableStateOf<ProfileRole?>(null) }
@@ -71,6 +74,27 @@ fun OnboardingWizard(
 
     val permissions = remember(selectedRole, refreshTrigger) {
         selectedRole?.let { permissionChecker.getPermissionsForRole(it) } ?: emptyList()
+    }
+
+    // Intercept back button to navigate back one step in the wizard
+    val canGoBackInWizard = currentStep > 1 || (currentStep == 1 && onCancel != null)
+    BackHandler(enabled = canGoBackInWizard) {
+        when {
+            currentStep == 3 -> {
+                currentStep = 2
+                permissionIndex = (permissions.size - 1).coerceAtLeast(0)
+            }
+            currentStep == 2 -> {
+                if (permissionIndex > 0) {
+                    permissionIndex--
+                } else {
+                    currentStep = 1
+                }
+            }
+            currentStep == 1 -> {
+                onCancel?.invoke()
+            }
+        }
     }
 
     Column(
@@ -120,7 +144,8 @@ fun OnboardingWizard(
                             permissionIndex = 0
                             currentStep = 2
                         }
-                    }
+                    },
+                    onCancel = onCancel
                 )
 
                 2 -> StepPermissionGate(
@@ -193,7 +218,8 @@ private fun StepRoleSelection(
     profileName: String,
     onRoleSelected: (ProfileRole) -> Unit,
     onNameChanged: (String) -> Unit,
-    onNext: () -> Unit
+    onNext: () -> Unit,
+    onCancel: (() -> Unit)? = null
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
@@ -273,12 +299,27 @@ private fun StepRoleSelection(
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        GlassButton(
-            onClick = onNext,
-            enabled = selectedRole != null && profileName.isNotBlank(),
-            modifier = Modifier.fillMaxWidth()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Next: Permissions")
+            if (onCancel != null) {
+                OutlinedButton(
+                    onClick = onCancel,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White.copy(alpha = 0.8f)),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
+                ) {
+                    Text("Cancel")
+                }
+            }
+            GlassButton(
+                onClick = onNext,
+                enabled = selectedRole != null && profileName.isNotBlank(),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Next: Permissions")
+            }
         }
     }
 }

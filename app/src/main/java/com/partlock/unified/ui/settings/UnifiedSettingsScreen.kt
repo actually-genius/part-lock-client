@@ -2,6 +2,7 @@ package com.partlock.unified.ui.settings
 
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
@@ -111,6 +112,15 @@ fun UnifiedSettingsScreen(
     var profileNameInput by remember { mutableStateOf(profile.name) }
     var currentRole by remember { mutableStateOf(profile.role) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+
+    // Intercept back button to dismiss dialog or return to dashboard
+    BackHandler(enabled = showDeleteConfirmDialog) {
+        showDeleteConfirmDialog = false
+    }
+
+    BackHandler(enabled = !showDeleteConfirmDialog) {
+        onBack()
+    }
 
     LaunchedEffect(Unit) {
         isVpnActive = VpnHelper.isVpnActive(context)

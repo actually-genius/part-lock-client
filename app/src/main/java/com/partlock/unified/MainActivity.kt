@@ -2,6 +2,7 @@ package com.partlock.unified
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -51,6 +52,18 @@ class MainActivity : ComponentActivity() {
             var isAddingProfile by remember { mutableStateOf(false) }
             var showSettings by remember { mutableStateOf(false) }
 
+            // Handle back button to close Settings screen if open
+            BackHandler(enabled = showSettings) {
+                showSettings = false
+                activeProfileState.value = profileManager.getActiveProfile()
+                profilesState.value = profileManager.getAllProfiles()
+            }
+
+            // Handle back button to cancel adding a profile if other profiles exist
+            BackHandler(enabled = isAddingProfile && profilesState.value.isNotEmpty()) {
+                isAddingProfile = false
+            }
+
             val initialTheme = AppTheme.fromString(activeProfileState.value?.selectedTheme ?: "DARK_PURPLE")
 
             PartLockTheme(selectedTheme = initialTheme) {
@@ -73,7 +86,10 @@ class MainActivity : ComponentActivity() {
                                     profilesState.value = profileManager.getAllProfiles()
                                     activeProfileState.value = newProfile
                                     isAddingProfile = false
-                                }
+                                },
+                                onCancel = if (profilesState.value.isNotEmpty()) {
+                                    { isAddingProfile = false }
+                                } else null
                             )
                         } else if (showSettings && activeProfileState.value != null) {
                             UnifiedSettingsScreen(
