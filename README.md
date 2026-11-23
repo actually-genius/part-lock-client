@@ -1,5 +1,7 @@
 # PartLock Android Client Applications
 
+#This Branch has been discontinued. please move to the main branch
+
 This repository contains the native Android applications for the **PartLock** study accountability ecosystem:
 
 1. **`client-android` (Partner's Study Phone):** Foreground focus lock, restricted app enforcement, allowed apps launcher, 3-day hardware fail-safe, and anti-tamper monitoring.
