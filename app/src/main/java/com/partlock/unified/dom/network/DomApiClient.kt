@@ -14,6 +14,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import com.partlock.unified.utils.CryptoHelper
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * High-level Dom API client bridging to NativeUnifiedBridge and Rust backend.
@@ -164,23 +167,82 @@ object DomApiClient {
         deviceId: String,
         authToken: String
     ): Result<List<DeviceApp>> = withContext(Dispatchers.IO) {
-        try {
-            val respJson = NativeUnifiedBridge.nativeDomFetchAppInventory(
-                serverUrl = serverUrl.trimEnd('/'),
-                deviceId = deviceId,
-                authToken = authToken
-            )
+        val cleanServer = if (!serverUrl.startsWith("http://") && !serverUrl.startsWith("https://")) {
+            "http://${serverUrl.trim().trimEnd('/')}"
+        } else {
+            serverUrl.trim().trimEnd('/')
+        }
 
-            if (respJson.startsWith("{") && respJson.contains("\"error\"")) {
-                val json = JSONObject(respJson)
-                return@withContext Result.failure(Exception(json.getString("error")))
+        var appsJson: String? = null
+
+        // 1. Attempt Native Rust fetch
+        if (NativeLoader.isNativeLoaded && authToken.isNotBlank()) {
+            try {
+                val respJson = NativeUnifiedBridge.nativeDomFetchAppInventory(
+                    serverUrl = cleanServer,
+                    deviceId = deviceId,
+                    authToken = authToken
+                )
+                if (respJson.isNotBlank() && (!respJson.startsWith("{") || !respJson.contains("\"error\""))) {
+                    appsJson = respJson
+                }
+            } catch (e: Throwable) {
+                AppLogger.w(TAG, "Native fetchAppInventory failed: ${e.message}, falling back to HTTP...")
             }
+        }
 
+        // 2. Direct HTTP GET Fallback with AES-GCM Decryption
+        if (appsJson == null) {
+            try {
+                val endpoint = "$cleanServer/api/devices/$deviceId/apps"
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 12000
+                    requestMethod = "GET"
+                    setRequestProperty("Authorization", "Bearer $authToken")
+                    setRequestProperty("Accept", "application/json")
+                }
+
+                val code = conn.responseCode
+                if (code == 404) {
+                    conn.disconnect()
+                    return@withContext Result.failure(Exception("No app inventory uploaded yet by Sub device"))
+                }
+
+                val body = if (code in 200..299) {
+                    conn.inputStream.bufferedReader().use { it.readText() }
+                } else {
+                    val err = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+                    conn.disconnect()
+                    return@withContext Result.failure(Exception("HTTP $code: $err"))
+                }
+                conn.disconnect()
+
+                val root = JSONObject(body)
+                if (root.optBoolean("e2e", false)) {
+                    val iv = root.getString("iv")
+                    val cipher = root.getString("ciphertext")
+                    val tag = root.getString("tag")
+                    appsJson = CryptoHelper.decryptGcm(iv, cipher, tag, authToken)
+                } else if (root.has("apps") || root.has("inventory")) {
+                    appsJson = body
+                }
+            } catch (e: Exception) {
+                AppLogger.e(TAG, "HTTP fetchAppInventory error: ${e.message}", e)
+                return@withContext Result.failure(e)
+            }
+        }
+
+        if (appsJson.isNullOrBlank()) {
+            return@withContext Result.failure(Exception("Failed to retrieve or decrypt apps inventory"))
+        }
+
+        try {
             val apps = mutableListOf<DeviceApp>()
-            val jsonArray = if (respJson.startsWith("[")) {
-                JSONArray(respJson)
+            val jsonArray = if (appsJson.startsWith("[")) {
+                JSONArray(appsJson)
             } else {
-                val obj = JSONObject(respJson)
+                val obj = JSONObject(appsJson)
                 when {
                     obj.has("apps") -> obj.getJSONArray("apps")
                     obj.has("inventory") -> obj.getJSONArray("inventory")
@@ -211,7 +273,7 @@ object DomApiClient {
 
             Result.success(apps)
         } catch (e: Exception) {
-            AppLogger.e(TAG, "Failed to fetch app inventory for $deviceId", e)
+            AppLogger.e(TAG, "Failed to parse app inventory: ${e.message}", e)
             Result.failure(e)
         }
     }
@@ -225,30 +287,88 @@ object DomApiClient {
         authToken: String,
         controllerPrivKey: String,
         durationMs: Long,
+        mode: String = "APPS_LOCKDOWN",
         allowedPackages: List<String> = emptyList(),
         blockedPackages: List<String> = emptyList()
     ): Result<Boolean> = withContext(Dispatchers.IO) {
+        val cleanServer = if (!serverUrl.startsWith("http://") && !serverUrl.startsWith("https://")) {
+            "http://${serverUrl.trim().trimEnd('/')}"
+        } else {
+            serverUrl.trim().trimEnd('/')
+        }
+
         try {
             val allowedJson = JSONArray(allowedPackages).toString()
-            val blockedJson = JSONArray(blockedPackages).toString()
+            // Encode mode along with blockedPackages to pass both cleanly to native bridge
+            val blockedObj = JSONObject().apply {
+                put("mode", mode)
+                put("lockdownMode", mode)
+                put("blocked", JSONArray(blockedPackages))
+            }
+            val blockedJson = blockedObj.toString()
 
-            val respJson = NativeUnifiedBridge.nativeDomLockDevice(
-                serverUrl = serverUrl.trimEnd('/'),
-                deviceId = deviceId,
-                authToken = authToken,
-                controllerPrivKey = controllerPrivKey,
-                durationMs = durationMs,
-                allowedPackagesJson = allowedJson,
-                blockedPackagesJson = blockedJson
-            )
+            var nativeSuccess = false
+            if (NativeLoader.isNativeLoaded && authToken.isNotBlank()) {
+                try {
+                    val respJson = NativeUnifiedBridge.nativeDomLockDevice(
+                        serverUrl = cleanServer,
+                        deviceId = deviceId,
+                        authToken = authToken,
+                        controllerPrivKey = controllerPrivKey,
+                        durationMs = durationMs,
+                        allowedPackagesJson = allowedJson,
+                        blockedPackagesJson = blockedJson
+                    )
 
-            val json = JSONObject(respJson)
-            if (json.has("error")) {
-                return@withContext Result.failure(Exception(json.getString("error")))
+                    val json = JSONObject(respJson)
+                    if (!json.has("error")) {
+                        nativeSuccess = json.optBoolean("success", true)
+                        return@withContext Result.success(nativeSuccess)
+                    }
+                } catch (e: Throwable) {
+                    AppLogger.w(TAG, "Native lock failed: ${e.message}, attempting HTTP...")
+                }
             }
 
-            val success = json.optBoolean("success", true)
-            Result.success(success)
+            // Direct HTTP POST fallback
+            val endpoint = "$cleanServer/api/devices/$deviceId/lock"
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 8000
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Authorization", "Bearer $authToken")
+            }
+
+            val bodyJson = JSONObject().apply {
+                put("mode", mode)
+                put("lockdownMode", mode)
+                val params = JSONObject().apply {
+                    put("durationMs", durationMs)
+                    put("mode", mode)
+                    put("lockdownMode", mode)
+                    put("allowedPackages", JSONArray(allowedPackages))
+                    put("blockedPackages", JSONArray(blockedPackages))
+                }
+                put("params", params)
+            }
+
+            conn.outputStream.use { it.write(bodyJson.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val resp = if (code in 200..299) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+            }
+            conn.disconnect()
+
+            val success = code in 200..299
+            if (success) {
+                Result.success(true)
+            } else {
+                Result.failure(Exception("HTTP $code: $resp"))
+            }
         } catch (e: Exception) {
             AppLogger.e(TAG, "Failed to send lock command to $deviceId", e)
             Result.failure(e)

@@ -17,6 +17,7 @@ import com.partlock.unified.profile.ProfileRole
 import com.partlock.unified.sub.FocusLockActivity
 import com.partlock.unified.sub.LockOverlayManager
 import com.partlock.unified.sub.data.SubPreferences
+import com.partlock.unified.sub.network.SubApiClient
 import com.partlock.unified.sub.receiver.BootReceiver
 import com.partlock.unified.sub.receiver.FailsafeAlarmReceiver
 import com.partlock.unified.utils.AppLogger
@@ -58,11 +59,46 @@ class FocusEnforcementService : Service() {
         }
     }
 
+    private lateinit var subApiClient: SubApiClient
+    private var syncTickCounter = 0
+
     override fun onCreate() {
         super.onCreate()
         profileManager = (application as UnifiedApp).profileManager
         usageStatsManager = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         overlayManager = LockOverlayManager(this)
+        subApiClient = SubApiClient.getInstance(this)
+
+        subApiClient.onLockStateChanged = { profileId, isLocked ->
+            if (!isLocked) {
+                overlayManager.hide()
+            } else {
+                scope.launch {
+                    val subProfiles = profileManager.getAllProfiles().filter { it.role == ProfileRole.SUB }
+                    val activeLockedPrefs = subProfiles.map { SubPreferences(this@FocusEnforcementService, it.id) }
+                        .firstOrNull { it.isLocked }
+                    if (activeLockedPrefs != null) {
+                        val fg = getForegroundPackageName()
+                        if (fg.isNotEmpty() && activeLockedPrefs.isPackageBlocked(this@FocusEnforcementService, fg)) {
+                            enforceBlock(fg, activeLockedPrefs)
+                        }
+                    }
+                }
+            }
+        }
+
+        subApiClient.onPairingConfirmed = { profileId ->
+            val profile = profileManager.getAllProfiles().firstOrNull { it.id == profileId }
+            if (profile != null) {
+                subApiClient.connectWebSocket(profile)
+            }
+        }
+
+        // Connect WebSockets for all paired Sub profiles
+        val pairedSubProfiles = profileManager.getAllProfiles().filter { it.role == ProfileRole.SUB && it.isPaired }
+        for (p in pairedSubProfiles) {
+            subApiClient.connectWebSocket(p)
+        }
 
         startForegroundNotification()
         startMonitoringLoop()
@@ -135,6 +171,14 @@ class FocusEnforcementService : Service() {
 
                     // Query all paired Sub profiles
                     val subProfiles = profileManager.getAllProfiles().filter { it.role == ProfileRole.SUB && it.isPaired }
+
+                    // Continuous background sync heartbeat every ~5 seconds (20 * 250ms)
+                    if (syncTickCounter++ % 20 == 0) {
+                        for (p in subProfiles) {
+                            subApiClient.syncDeviceState(p)
+                        }
+                    }
+
                     val activeLockedPrefs = subProfiles.map { SubPreferences(this@FocusEnforcementService, it.id) }
                         .firstOrNull { it.isLocked }
 
@@ -353,6 +397,13 @@ class FocusEnforcementService : Service() {
         super.onDestroy()
         overlayManager.hide()
         scope.cancel()
+
+        if (::subApiClient.isInitialized && ::profileManager.isInitialized) {
+            val allSub = profileManager.getAllProfiles().filter { it.role == ProfileRole.SUB }
+            for (p in allSub) {
+                subApiClient.disconnectWebSocket(p.id)
+            }
+        }
 
         // If destroyed while any Sub service is active, schedule immediate revival via AlarmManager
         if (::profileManager.isInitialized && profileManager.hasActiveSubService()) {

@@ -1,4 +1,4 @@
-# PartLock — Unified Android Application (v0.6.6)
+# PartLock — Unified Android Application (v0.7)
 
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-purple.svg)](https://kotlinlang.org)
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg)](https://www.rust-lang.org)

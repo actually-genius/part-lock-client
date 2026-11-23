@@ -118,6 +118,12 @@ object NativeUnifiedBridge {
         payloadJson: String
     ): Boolean
 
+    external fun nativeSubSyncDeviceState(
+        serverUrl: String,
+        deviceId: String,
+        clientToken: String
+    ): String
+
     external fun nativeSubReportAlert(
         serverUrl: String,
         deviceId: String,

@@ -104,7 +104,10 @@ pub fn sub_upload_app_inventory(
     client_token: JString,
     payload_json: JString,
 ) -> jboolean {
-    let url = jstring_to_string(&mut env, server_url);
+    let mut url = jstring_to_string(&mut env, server_url);
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        url = format!("http://{}", url);
+    }
     let id = jstring_to_string(&mut env, device_id);
     let token = jstring_to_string(&mut env, client_token);
     let payload_str = jstring_to_string(&mut env, payload_json);
@@ -133,6 +136,48 @@ pub fn sub_upload_app_inventory(
     } else {
         0
     }
+}
+
+pub fn sub_sync_device_state(
+    mut env: JNIEnv,
+    _class: JClass,
+    server_url: JString,
+    device_id: JString,
+    client_token: JString,
+) -> jstring {
+    let mut url = jstring_to_string(&mut env, server_url);
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        url = format!("http://{}", url);
+    }
+    let id = jstring_to_string(&mut env, device_id);
+    let token = jstring_to_string(&mut env, client_token);
+
+    let rt = get_runtime();
+    let full_url = format!("{}/api/devices/{}", url.trim_end_matches('/'), id);
+
+    let result = rt.block_on(async {
+        let client = reqwest::Client::new();
+        let resp = client
+            .get(&full_url)
+            .bearer_auth(&token)
+            .header("X-Client-Token", &token)
+            .send()
+            .await;
+        match resp {
+            Ok(r) => {
+                if r.status().is_success() {
+                    r.text().await.unwrap_or_else(|_| "{}".to_string())
+                } else if r.status().as_u16() == 404 {
+                    "null".to_string()
+                } else {
+                    format!(r#"{{"error":"HTTP {}"}}"#, r.status().as_u16())
+                }
+            }
+            Err(e) => format!(r#"{{"error":"{}"}}"#, e),
+        }
+    });
+
+    string_to_jstring(&mut env, &result)
 }
 
 pub fn sub_report_alert(
@@ -373,6 +418,17 @@ pub extern "system" fn Java_com_partlock_unified_bridge_NativeUnifiedBridge_nati
     payload_json: JString,
 ) -> jboolean {
     sub_upload_app_inventory(env, class, server_url, device_id, client_token, payload_json)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_partlock_unified_bridge_NativeUnifiedBridge_nativeSubSyncDeviceState(
+    env: JNIEnv,
+    class: JClass,
+    server_url: JString,
+    device_id: JString,
+    client_token: JString,
+) -> jstring {
+    sub_sync_device_state(env, class, server_url, device_id, client_token)
 }
 
 #[no_mangle]

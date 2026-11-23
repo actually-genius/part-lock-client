@@ -403,12 +403,18 @@ fun DomFocusControlScreen(
 
                     coroutineScope.launch {
                         val durationMs = (selectedDurationHours * 3600 * 1000).toLong()
+                        val allowed = listOf("com.android.phone", "com.google.android.dialer", "com.android.calculator2")
+                        val blocked: List<String> = emptyList()
+
                         val res = DomApiClient.sendLockCommand(
                             serverUrl = profile.serverUrl,
                             deviceId = profile.pairedDeviceId!!,
                             authToken = profile.authToken!!,
                             controllerPrivKey = profile.privateKey!!,
-                            durationMs = durationMs
+                            durationMs = durationMs,
+                            mode = selectedMode,
+                            allowedPackages = allowed,
+                            blockedPackages = blocked
                         )
                         isActionLoading = false
 

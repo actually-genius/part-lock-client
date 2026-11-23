@@ -28,6 +28,7 @@ import com.partlock.unified.bridge.NativeUnifiedBridge
 import com.partlock.unified.profile.Profile
 import com.partlock.unified.profile.ProfileManager
 import com.partlock.unified.sub.data.SubPreferences
+import com.partlock.unified.sub.network.SubApiClient
 import com.partlock.unified.sub.service.FocusEnforcementService
 import com.partlock.unified.sub.sync.AutoSyncManager
 import com.partlock.unified.ui.components.GlassButton
@@ -37,6 +38,7 @@ import com.partlock.unified.ui.components.GlassDivider
 import com.partlock.unified.ui.theme.LiquidGlassTheme
 import com.partlock.unified.utils.AppLogger
 import com.partlock.unified.utils.XiaomiHelper
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -106,6 +108,23 @@ fun SubRootScreen(
 
     BackHandler(enabled = !showDisconnectDialog && pairingCode != null) {
         pairingCode = null
+    }
+
+    // Automatically poll server to detect when Dom confirms pairing
+    LaunchedEffect(pairingCode) {
+        val subApiClient = SubApiClient.getInstance(context)
+        while (pairingCode != null && !profile.isPaired) {
+            delay(2000)
+            subApiClient.syncDeviceState(profile) { success ->
+                if (profile.isPaired) {
+                    pairingCode = null
+                    isPairingLoading = false
+                    Toast.makeText(context, "Pairing confirmed with Dom supervisor!", Toast.LENGTH_SHORT).show()
+                    FocusEnforcementService.start(context)
+                    AutoSyncManager.getInstance(context).triggerAutoSync("pairing_confirmed", delayMs = 1000)
+                }
+            }
+        }
     }
 
     if (showDisconnectDialog) {
@@ -401,6 +420,7 @@ fun SubRootScreen(
                                                 generatedPin = pin
                                                 val token = extractToken(json)
                                                 if (token.isNotBlank()) {
+                                                    subPrefs.clientToken = token
                                                     profile.authToken = token
                                                     profileManager.updateProfile(profile)
                                                 }
@@ -447,6 +467,7 @@ fun SubRootScreen(
                                                     generatedPin = pin
                                                     val token = extractToken(json)
                                                     if (token.isNotBlank()) {
+                                                        subPrefs.clientToken = token
                                                         profile.authToken = token
                                                         profileManager.updateProfile(profile)
                                                     }

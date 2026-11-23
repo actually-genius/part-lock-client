@@ -228,8 +228,33 @@ impl ControllerApiClient {
         allowed_packages: &[String],
         blocked_packages: &[String],
     ) -> Result<LockResponse> {
+        self.send_lock_command_with_mode(
+            server_url,
+            device_id,
+            auth_token,
+            controller_private_key,
+            duration_ms,
+            reason,
+            "APPS_LOCKDOWN",
+            allowed_packages,
+            blocked_packages,
+        ).await
+    }
+
+    pub async fn send_lock_command_with_mode(
+        &self,
+        server_url: &str,
+        device_id: &str,
+        auth_token: &str,
+        controller_private_key: &str,
+        duration_ms: u64,
+        reason: &str,
+        mode: &str,
+        allowed_packages: &[String],
+        blocked_packages: &[String],
+    ) -> Result<LockResponse> {
         let now = Self::now_ms();
-        let clamped_duration = duration_ms.clamp(1_800_000, MAX_LOCK_DURATION_MS);
+        let clamped_duration = duration_ms.clamp(60_000, MAX_LOCK_DURATION_MS);
         let expires_at = now + clamped_duration;
         let nonce = format!("nc_lock_{}", uuid::Uuid::new_v4().simple());
 
@@ -238,7 +263,9 @@ impl ControllerApiClient {
             "blockedPackages": blocked_packages,
             "durationMs": clamped_duration,
             "expiresAt": expires_at,
-            "reason": reason
+            "reason": reason,
+            "mode": mode,
+            "lockdownMode": mode
         });
 
         let payload_map = json!({

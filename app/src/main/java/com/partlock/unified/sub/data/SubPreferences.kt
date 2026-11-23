@@ -16,6 +16,9 @@ class SubPreferences(private val prefs: SharedPreferences, val profileId: String
 
     companion object {
         private const val KEY_DEVICE_ID = "device_id"
+        private const val KEY_CLIENT_TOKEN = "client_token"
+        private const val KEY_CONTROLLER_AUTH_TOKEN = "controller_auth_token"
+        private const val KEY_CONTROLLER_PUB_KEY = "controller_pub_key"
         private const val KEY_IS_LOCKED = "is_locked"
         private const val KEY_LOCKED_AT = "locked_at"
         private const val KEY_EXPIRES_AT = "expires_at"
@@ -42,6 +45,18 @@ class SubPreferences(private val prefs: SharedPreferences, val profileId: String
             return id
         }
         set(value) = prefs.edit().putString(KEY_DEVICE_ID, value).apply()
+
+    var clientToken: String?
+        get() = prefs.getString(KEY_CLIENT_TOKEN, null)
+        set(value) = prefs.edit().putString(KEY_CLIENT_TOKEN, value).apply()
+
+    var controllerAuthToken: String?
+        get() = prefs.getString(KEY_CONTROLLER_AUTH_TOKEN, null)
+        set(value) = prefs.edit().putString(KEY_CONTROLLER_AUTH_TOKEN, value).apply()
+
+    var controllerPublicKey: String?
+        get() = prefs.getString(KEY_CONTROLLER_PUB_KEY, null)
+        set(value) = prefs.edit().putString(KEY_CONTROLLER_PUB_KEY, value).apply()
 
     var lastSyncedAppsHash: String?
         get() = prefs.getString(KEY_LAST_SYNCED_APPS_HASH, null)
@@ -119,7 +134,7 @@ class SubPreferences(private val prefs: SharedPreferences, val profileId: String
      * Locks device and strictly enforces that expiresAt cannot exceed now + 3 days.
      * Enforced by Rust native failsafe backend via NativeUnifiedBridge.
      */
-    fun setLocked(requestedExpiresAt: Long, nonce: String) {
+    fun setLocked(requestedExpiresAt: Long, nonce: String, mode: String? = null) {
         val now = System.currentTimeMillis()
         val finalExpiry = if (NativeLoader.isNativeLoaded) {
             try {
@@ -139,12 +154,18 @@ class SubPreferences(private val prefs: SharedPreferences, val profileId: String
             if (requestedExpiresAt in 1..maxExpiry) requestedExpiresAt else maxExpiry
         }
 
-        prefs.edit()
+        val editor = prefs.edit()
             .putBoolean(KEY_IS_LOCKED, true)
             .putLong(KEY_LOCKED_AT, now)
             .putLong(KEY_EXPIRES_AT, finalExpiry)
             .putString(KEY_SESSION_NONCE, nonce)
-            .apply()
+
+        if (!mode.isNullOrBlank()) {
+            val cleanMode = if (mode.contains("FULL", ignoreCase = true)) LOCKDOWN_MODE_FULL else LOCKDOWN_MODE_APPS
+            editor.putString(KEY_LOCKDOWN_MODE, cleanMode)
+        }
+
+        editor.apply()
     }
 
     fun setUnlocked() {

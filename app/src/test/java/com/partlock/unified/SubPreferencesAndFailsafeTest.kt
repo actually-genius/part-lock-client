@@ -131,4 +131,49 @@ class SubPreferencesAndFailsafeTest {
             assertEquals("Hash must be identical regardless of insertion order", hash1, hash2)
         }
     }
+
+    @Test
+    fun testSubTokensPersistence() {
+        assertNull(subPrefs.clientToken)
+        assertNull(subPrefs.controllerAuthToken)
+        assertNull(subPrefs.controllerPublicKey)
+
+        subPrefs.clientToken = "tok_client_123"
+        subPrefs.controllerAuthToken = "tok_ctrl_456"
+        subPrefs.controllerPublicKey = "pk_ctrl_789"
+
+        assertEquals("tok_client_123", subPrefs.clientToken)
+        assertEquals("tok_ctrl_456", subPrefs.controllerAuthToken)
+        assertEquals("pk_ctrl_789", subPrefs.controllerPublicKey)
+    }
+
+    @Test
+    fun testSubSetLockedWithMode() {
+        val now = System.currentTimeMillis()
+        subPrefs.setLocked(now + 3600_000, "nonce_mode_test", SubPreferences.LOCKDOWN_MODE_FULL)
+
+        assertTrue(subPrefs.isLocked)
+        assertTrue(subPrefs.isFullLockdown())
+        assertEquals(SubPreferences.LOCKDOWN_MODE_FULL, subPrefs.lockdownMode)
+    }
+
+    @Test
+    fun testCryptoHelperRoundtrip() {
+        val plaintext = """[{"packageName":"com.partlock.test","label":"PartLock"}]"""
+        val authToken = "secret_controller_token_12345"
+
+        val encrypted = com.partlock.unified.utils.CryptoHelper.encryptGcm(plaintext, authToken)
+        assertNotNull(encrypted.iv)
+        assertNotNull(encrypted.ciphertext)
+        assertNotNull(encrypted.tag)
+        assertTrue(encrypted.e2e)
+
+        val decrypted = com.partlock.unified.utils.CryptoHelper.decryptGcm(
+            encrypted.iv,
+            encrypted.ciphertext,
+            encrypted.tag,
+            authToken
+        )
+        assertEquals(plaintext, decrypted)
+    }
 }

@@ -176,7 +176,10 @@ pub fn dom_lock_device(
     allowed_packages_json: JString,
     blocked_packages_json: JString,
 ) -> jstring {
-    let url = jstring_to_string(&mut env, server_url);
+    let mut url = jstring_to_string(&mut env, server_url);
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        url = format!("http://{}", url);
+    }
     let id = jstring_to_string(&mut env, device_id);
     let token = jstring_to_string(&mut env, auth_token);
     let priv_key = jstring_to_string(&mut env, controller_priv_key);
@@ -184,20 +187,39 @@ pub fn dom_lock_device(
     let blocked_str = jstring_to_string(&mut env, blocked_packages_json);
 
     let allowed: Vec<String> = serde_json::from_str(&allowed_str).unwrap_or_default();
-    let blocked: Vec<String> = serde_json::from_str(&blocked_str).unwrap_or_default();
+    let (blocked, mode) = if let Ok(val) = serde_json::from_str::<serde_json::Value>(&blocked_str) {
+        if val.is_object() {
+            let m = val["mode"]
+                .as_str()
+                .or_else(|| val["lockdownMode"].as_str())
+                .unwrap_or("APPS_LOCKDOWN")
+                .to_string();
+            let b: Vec<String> = serde_json::from_value(val["blocked"].clone())
+                .or_else(|_| serde_json::from_value(val["blockedPackages"].clone()))
+                .unwrap_or_default();
+            (b, m)
+        } else if let Ok(b) = serde_json::from_value::<Vec<String>>(val) {
+            (b, "APPS_LOCKDOWN".to_string())
+        } else {
+            (Vec::new(), "APPS_LOCKDOWN".to_string())
+        }
+    } else {
+        (Vec::new(), "APPS_LOCKDOWN".to_string())
+    };
 
     let rt = get_runtime();
     let client = get_api_client();
 
     let result = rt.block_on(async {
         client
-            .send_lock_command(
+            .send_lock_command_with_mode(
                 &url,
                 &id,
                 &token,
                 &priv_key,
                 duration_ms as u64,
                 "Study Focus Session",
+                &mode,
                 &allowed,
                 &blocked,
             )

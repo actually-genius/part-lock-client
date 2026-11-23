@@ -9,6 +9,7 @@ import com.partlock.unified.profile.Profile
 import com.partlock.unified.profile.ProfileManager
 import com.partlock.unified.profile.ProfileRole
 import com.partlock.unified.sub.data.SubPreferences
+import com.partlock.unified.sub.network.SubApiClient
 import com.partlock.unified.utils.AppLogger
 import com.partlock.unified.utils.AppScanner
 import com.partlock.unified.utils.IconHelper
@@ -139,15 +140,15 @@ class AutoSyncManager private constructor(private val appContext: Context) {
         targetProfileId: String? = null,
         onComplete: ((Boolean, Int) -> Unit)? = null
     ) = withContext(Dispatchers.IO) {
-        val allSub = profileManager.getAllProfiles().filter { it.role == ProfileRole.SUB && it.isPaired }
+        val allSub = profileManager.getAllProfiles().filter { it.role == ProfileRole.SUB }
         val profilesToSync = if (!targetProfileId.isNullOrEmpty()) {
             allSub.filter { it.id == targetProfileId }
         } else {
-            allSub
+            allSub.filter { it.isPaired }
         }
 
         if (profilesToSync.isEmpty()) {
-            val err = "No paired Sub profiles configured"
+            val err = "No Sub profiles configured for sync"
             AppLogger.w(TAG, "performSync aborted: $err")
             withContext(Dispatchers.Main) {
                 _syncState.value = SyncState.Error(err)
@@ -163,6 +164,7 @@ class AutoSyncManager private constructor(private val appContext: Context) {
         val apps = AppScanner.getInstalledLaunchableApps(appContext)
         val hash = computeHash(apps)
         var anySuccess = false
+        val subApiClient = SubApiClient.getInstance(appContext)
 
         for (profile in profilesToSync) {
             val subPrefs = SubPreferences(appContext, profile.id)
@@ -172,45 +174,7 @@ class AutoSyncManager private constructor(private val appContext: Context) {
                 continue
             }
 
-            // Build apps JSON array
-            val array = JsonArray()
-            for (app in apps) {
-                val obj = JsonObject()
-                obj.addProperty("packageName", app.packageName)
-                obj.addProperty("label", app.label)
-                obj.addProperty("isSystemApp", app.isSystemApp)
-                obj.addProperty("category", app.category)
-                array.add(obj)
-            }
-            val appsJson = array.toString()
-
-            val authToken = profile.authToken ?: ""
-            val encryptedPayload = if (NativeLoader.isNativeLoaded && authToken.isNotBlank()) {
-                try {
-                    NativeUnifiedBridge.nativeSubEncryptAppInventory(authToken, appsJson)
-                } catch (_: Throwable) {
-                    appsJson
-                }
-            } else {
-                appsJson
-            }
-
-            val deviceId = subPrefs.deviceId
-            val uploaded = if (NativeLoader.isNativeLoaded && profile.serverUrl.isNotBlank() && authToken.isNotBlank()) {
-                try {
-                    NativeUnifiedBridge.nativeSubUploadAppInventory(
-                        profile.serverUrl,
-                        deviceId,
-                        authToken,
-                        encryptedPayload
-                    )
-                } catch (e: Throwable) {
-                    AppLogger.e(TAG, "Upload failed for profile ${profile.name}: ${e.message}")
-                    false
-                }
-            } else {
-                false
-            }
+            val uploaded = subApiClient.uploadAppInventory(profile, apps)
 
             if (uploaded) {
                 subPrefs.lastSyncedAppsHash = hash
@@ -219,8 +183,10 @@ class AutoSyncManager private constructor(private val appContext: Context) {
                 AppLogger.i(TAG, "Successfully synced ${apps.size} apps for Sub profile: ${profile.name}")
 
                 if (profile.uploadAppIcons) {
-                    IconHelper.uploadAppIcons(appContext, profile, deviceId, apps.map { it.packageName })
+                    IconHelper.uploadAppIcons(appContext, profile, subPrefs.deviceId, apps.map { it.packageName })
                 }
+            } else {
+                AppLogger.w(TAG, "Failed to upload app inventory for Sub profile: ${profile.name}")
             }
         }
 

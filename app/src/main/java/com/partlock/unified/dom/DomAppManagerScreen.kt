@@ -92,7 +92,12 @@ fun DomAppManagerScreen(
                     )
                 }
             }.onFailure { err ->
-                errorMessage = "Failed to load apps: ${err.message}"
+                val msg = err.message ?: "Unknown error"
+                errorMessage = if (msg.contains("No app inventory", ignoreCase = true)) {
+                    "No apps uploaded yet by Sub device. Tap 'Scan & Sync Installed Apps' on the Sub device to sync."
+                } else {
+                    "Failed to load apps: $msg"
+                }
             }
         }
     }
