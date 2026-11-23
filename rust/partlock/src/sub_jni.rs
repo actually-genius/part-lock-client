@@ -306,6 +306,34 @@ pub extern "system" fn Java_com_partlock_unified_bridge_NativeUnifiedBridge_nati
 
 #[no_mangle]
 pub extern "system" fn Java_com_partlock_unified_bridge_NativeUnifiedBridge_nativeSubInitPairing(
+    mut env: JNIEnv,
+    _class: JClass,
+    server_url: JString,
+    device_id: JString,
+    device_name: JString,
+) -> jstring {
+    let url = jstring_to_string(&mut env, server_url);
+    let dev_id = jstring_to_string(&mut env, device_id);
+    let dev_name = jstring_to_string(&mut env, device_name);
+
+    let rt = get_runtime();
+    let client = get_sub_api_client();
+
+    let result = rt.block_on(async {
+        client.init_pairing(&url, &dev_id, &dev_name, None).await
+    });
+
+    match result {
+        Ok(resp) => match serde_json::to_string(&resp) {
+            Ok(json) => string_to_jstring(&mut env, &json),
+            Err(e) => string_to_jstring(&mut env, &format!(r#"{{"error":"{}"}}"#, e)),
+        },
+        Err(e) => string_to_jstring(&mut env, &format!(r#"{{"error":"{}"}}"#, e)),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_partlock_unified_bridge_NativeUnifiedBridge_nativeSubInitPairingWithKey(
     env: JNIEnv,
     class: JClass,
     server_url: JString,

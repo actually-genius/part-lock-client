@@ -75,6 +75,11 @@ class SubPreferencesAndFailsafeTest {
     }
 
     @Test
+    fun testNativeLoaderLoadsSuccessfully() {
+        assertTrue("NativeLoader must load native engine successfully", NativeLoader.isNativeLoaded)
+    }
+
+    @Test
     fun testNativeSubClampDurationDirect() {
         if (NativeLoader.isNativeLoaded) {
             val clamped = NativeUnifiedBridge.nativeSubClampLockDuration(5L * 24 * 60 * 60 * 1000)

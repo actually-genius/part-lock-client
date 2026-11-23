@@ -100,6 +100,13 @@ object NativeUnifiedBridge {
         deviceName: String
     ): String
 
+    external fun nativeSubInitPairingWithKey(
+        serverUrl: String,
+        deviceId: String,
+        deviceName: String,
+        clientPubKey: String
+    ): String
+
     external fun nativeSubComputeInventoryHash(appsJson: String): String
 
     external fun nativeSubEncryptAppInventory(authToken: String, appsJson: String): String

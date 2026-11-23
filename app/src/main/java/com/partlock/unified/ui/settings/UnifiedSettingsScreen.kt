@@ -45,6 +45,11 @@ import com.partlock.unified.profile.ProfileManager
 import com.partlock.unified.profile.ProfileRole
 import com.partlock.unified.sub.data.SubPreferences
 import com.partlock.unified.sub.sync.AutoSyncManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 import com.partlock.unified.ui.components.GlassButton
 import com.partlock.unified.ui.components.GlassButtonVariant
 import com.partlock.unified.ui.components.GlassCard
@@ -112,6 +117,8 @@ fun UnifiedSettingsScreen(
     var profileNameInput by remember { mutableStateOf(profile.name) }
     var currentRole by remember { mutableStateOf(profile.role) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+
+    val coroutineScope = rememberCoroutineScope()
 
     // Intercept back button to dismiss dialog or return to dashboard
     BackHandler(enabled = showDeleteConfirmDialog) {
@@ -313,28 +320,75 @@ fun UnifiedSettingsScreen(
                                 pingStatus = pingStatus,
                                 isPingSuccess = isPingSuccess,
                                 onPing = {
+                                    val clean = serverInput.trim().trimEnd('/')
+                                    if (clean.isBlank()) {
+                                        pingStatus = "Please enter server URL"
+                                        isPingSuccess = false
+                                        return@NetworkSection
+                                    }
+                                    val targetUrl = if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+                                        "http://$clean"
+                                    } else {
+                                        clean
+                                    }
                                     isPinging = true
                                     pingStatus = "Pinging..."
-                                    if (NativeLoader.isNativeLoaded) {
-                                        try {
-                                            val latency = NativeUnifiedBridge.nativeSubTestConnection(serverInput)
+
+                                    coroutineScope.launch(Dispatchers.IO) {
+                                        var latencyMs: Long = -1L
+                                        var errorMsg: String? = null
+
+                                        // 1. Try Native Rust engine if loaded
+                                        if (NativeLoader.isNativeLoaded) {
+                                            try {
+                                                latencyMs = if (profile.role == ProfileRole.DOM) {
+                                                    NativeUnifiedBridge.nativeDomTestConnection(targetUrl)
+                                                } else {
+                                                    NativeUnifiedBridge.nativeSubTestConnection(targetUrl)
+                                                }
+                                            } catch (e: Throwable) {
+                                                latencyMs = -1L
+                                                errorMsg = e.message
+                                            }
+                                        }
+
+                                        // 2. Fallback to direct HTTP health check
+                                        if (latencyMs < 0) {
+                                            try {
+                                                val pingEndpoint = if (targetUrl.endsWith("/api/health")) targetUrl else "$targetUrl/api/health"
+                                                val urlObj = URL(pingEndpoint)
+                                                val conn = (urlObj.openConnection() as HttpURLConnection).apply {
+                                                    connectTimeout = 4000
+                                                    readTimeout = 4000
+                                                    requestMethod = "GET"
+                                                    instanceFollowRedirects = true
+                                                }
+                                                val start = System.currentTimeMillis()
+                                                conn.connect()
+                                                val code = conn.responseCode
+                                                val elapsed = System.currentTimeMillis() - start
+                                                conn.disconnect()
+                                                if (code in 200..299) {
+                                                    latencyMs = elapsed
+                                                } else {
+                                                    errorMsg = "HTTP $code"
+                                                }
+                                            } catch (e: Exception) {
+                                                errorMsg = e.message ?: "Unreachable"
+                                            }
+                                        }
+
+                                        withContext(Dispatchers.Main) {
                                             isPinging = false
-                                            if (latency >= 0) {
+                                            if (latencyMs >= 0) {
                                                 isPingSuccess = true
-                                                pingStatus = "Online (${latency}ms)"
+                                                val engineTag = if (NativeLoader.isNativeLoaded) "" else " (HTTP)"
+                                                pingStatus = "Online (${latencyMs}ms)$engineTag"
                                             } else {
                                                 isPingSuccess = false
-                                                pingStatus = "Unreachable"
+                                                pingStatus = if (!errorMsg.isNullOrBlank()) "Unreachable ($errorMsg)" else "Unreachable"
                                             }
-                                        } catch (e: Throwable) {
-                                            isPinging = false
-                                            isPingSuccess = false
-                                            pingStatus = "Error: ${e.message}"
                                         }
-                                    } else {
-                                        isPinging = false
-                                        isPingSuccess = false
-                                        pingStatus = "Native engine offline"
                                     }
                                 },
                                 onSave = {
@@ -343,7 +397,13 @@ fun UnifiedSettingsScreen(
                                         return@NetworkSection
                                     }
                                     val clean = serverInput.trim().trimEnd('/')
-                                    profile.serverUrl = clean
+                                    val formatted = if (clean.isNotBlank() && !clean.startsWith("http://") && !clean.startsWith("https://")) {
+                                        "http://$clean"
+                                    } else {
+                                        clean
+                                    }
+                                    serverInput = formatted
+                                    profile.serverUrl = formatted
                                     profileManager.updateProfile(profile)
                                     pingStatus = "Saved & Applied"
                                     isPingSuccess = true
@@ -728,6 +788,11 @@ private fun DiagnosticsSection(profileId: String, deviceId: String, isPaired: Bo
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Pairing Status", color = colors.textMuted, fontSize = 12.sp)
             Text(if (isPaired) "Paired" else "Unpaired", color = if (isPaired) colors.success else colors.warning, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Native Engine", color = colors.textMuted, fontSize = 12.sp)
+            Text(if (NativeLoader.isNativeLoaded) "Active (Rust FFI)" else "Offline", color = if (NativeLoader.isNativeLoaded) colors.success else colors.error, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }

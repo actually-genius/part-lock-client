@@ -13,6 +13,16 @@ pub struct ControllerApiClient {
 
 pub type DomApiClient = ControllerApiClient;
 
+fn format_url(base_url: &str, endpoint: &str) -> String {
+    let clean = base_url.trim().trim_end_matches('/');
+    let ep = endpoint.trim_start_matches('/');
+    if !clean.starts_with("http://") && !clean.starts_with("https://") {
+        format!("http://{}/{}", clean, ep)
+    } else {
+        format!("{}/{}", clean, ep)
+    }
+}
+
 impl Default for ControllerApiClient {
     fn default() -> Self {
         Self::new()
@@ -39,7 +49,7 @@ impl ControllerApiClient {
 
     /// Pings /api/health and returns round-trip latency in milliseconds.
     pub async fn test_connection(&self, base_url: &str) -> Result<u64> {
-        let url = format!("{}/api/health", base_url.trim_end_matches('/'));
+        let url = format_url(base_url, "api/health");
         let start = Instant::now();
         let resp = self
             .client
@@ -67,7 +77,7 @@ impl ControllerApiClient {
         controller_public_key: &str,
         controller_private_key: &str,
     ) -> Result<PairConfirmResponse> {
-        let url = format!("{}/api/pair/confirm", server_url.trim_end_matches('/'));
+        let url = format_url(server_url, "api/pair/confirm");
         let timestamp = Self::now_ms();
         let nonce = format!("nc_{}", uuid::Uuid::new_v4().simple());
 
@@ -110,7 +120,7 @@ impl ControllerApiClient {
 
     /// Fetches all devices paired with this controller's authToken.
     pub async fn fetch_devices(&self, server_url: &str, auth_token: &str) -> Result<Vec<Device>> {
-        let url = format!("{}/api/devices", server_url.trim_end_matches('/'));
+        let url = format_url(server_url, "api/devices");
         let resp = self
             .client
             .get(&url)
@@ -141,7 +151,7 @@ impl ControllerApiClient {
         device_id: &str,
         auth_token: &str,
     ) -> Result<Option<Device>> {
-        let url = format!("{}/api/devices/{}", server_url.trim_end_matches('/'), device_id);
+        let url = format_url(server_url, &format!("api/devices/{}", device_id));
         let resp = self
             .client
             .get(&url)
@@ -175,7 +185,7 @@ impl ControllerApiClient {
         device_id: &str,
         auth_token: &str,
     ) -> Result<Vec<DeviceApp>> {
-        let url = format!("{}/api/devices/{}/apps", server_url.trim_end_matches('/'), device_id);
+        let url = format_url(server_url, &format!("api/devices/{}/apps", device_id));
         let resp = self
             .client
             .get(&url)
@@ -255,7 +265,7 @@ impl ControllerApiClient {
             request_body["nonce"] = json!(nonce);
         }
 
-        let url = format!("{}/api/devices/{}/lock", server_url.trim_end_matches('/'), device_id);
+        let url = format_url(server_url, &format!("api/devices/{}/lock", device_id));
         let resp = self
             .client
             .post(&url)
@@ -309,7 +319,7 @@ impl ControllerApiClient {
             request_body["nonce"] = json!(nonce);
         }
 
-        let url = format!("{}/api/devices/{}/unlock", server_url.trim_end_matches('/'), device_id);
+        let url = format_url(server_url, &format!("api/devices/{}/unlock", device_id));
         let resp = self
             .client
             .post(&url)
@@ -375,7 +385,7 @@ impl ControllerApiClient {
             request_body["nonce"] = json!(nonce);
         }
 
-        let url = format!("{}/api/devices/{}/policy", server_url.trim_end_matches('/'), device_id);
+        let url = format_url(server_url, &format!("api/devices/{}/policy", device_id));
         let resp = self
             .client
             .post(&url)
@@ -404,7 +414,7 @@ impl ControllerApiClient {
         device_id: &str,
         auth_token: &str,
     ) -> Result<bool> {
-        let url = format!("{}/api/devices/{}/alerts/ack", server_url.trim_end_matches('/'), device_id);
+        let url = format_url(server_url, &format!("api/devices/{}/alerts/ack", device_id));
         let resp = self
             .client
             .post(&url)
@@ -424,7 +434,7 @@ impl ControllerApiClient {
         device_id: &str,
         auth_token: &str,
     ) -> Result<bool> {
-        let url = format!("{}/api/devices/{}/disconnect", server_url.trim_end_matches('/'), device_id);
+        let url = format_url(server_url, &format!("api/devices/{}/disconnect", device_id));
         let resp = self
             .client
             .post(&url)

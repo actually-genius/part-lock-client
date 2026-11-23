@@ -37,7 +37,12 @@ import com.partlock.unified.ui.components.GlassDivider
 import com.partlock.unified.ui.theme.LiquidGlassTheme
 import com.partlock.unified.utils.AppLogger
 import com.partlock.unified.utils.XiaomiHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 @Composable
 fun SubRootScreen(
@@ -48,6 +53,7 @@ fun SubRootScreen(
     val colors = LiquidGlassTheme.colors
     val profileManager = remember { ProfileManager.getInstance(context) }
     val subPrefs = remember(profile.id) { SubPreferences(context, profile.id) }
+    val coroutineScope = rememberCoroutineScope()
 
     var permissions by remember { mutableStateOf(Triple(false, false, false)) }
     var miuiPopupAllowed by remember { mutableStateOf(true) }
@@ -123,25 +129,34 @@ fun SubRootScreen(
                             return@GlassButton
                         }
                         isDisconnecting = true
-                        if (NativeLoader.isNativeLoaded && profile.serverUrl.isNotBlank()) {
-                            try {
-                                NativeUnifiedBridge.nativeSubDisconnect(
-                                    profile.serverUrl,
-                                    subPrefs.deviceId,
-                                    profile.authToken ?: ""
-                                )
-                            } catch (_: Throwable) {}
-                        }
-                        profile.isPaired = false
-                        profile.pairedDeviceId = null
-                        profile.pairedDeviceName = null
-                        profile.authToken = null
-                        profileManager.updateProfile(profile)
+                        coroutineScope.launch(Dispatchers.IO) {
+                            if (NativeLoader.isNativeLoaded && profile.serverUrl.isNotBlank()) {
+                                try {
+                                    val formatted = if (!profile.serverUrl.startsWith("http://") && !profile.serverUrl.startsWith("https://")) {
+                                        "http://${profile.serverUrl}"
+                                    } else {
+                                        profile.serverUrl
+                                    }
+                                    NativeUnifiedBridge.nativeSubDisconnect(
+                                        formatted,
+                                        subPrefs.deviceId,
+                                        profile.authToken ?: ""
+                                    )
+                                } catch (_: Throwable) {}
+                            }
+                            withContext(Dispatchers.Main) {
+                                profile.isPaired = false
+                                profile.pairedDeviceId = null
+                                profile.pairedDeviceName = null
+                                profile.authToken = null
+                                profileManager.updateProfile(profile)
 
-                        isDisconnecting = false
-                        showDisconnectDialog = false
-                        pairingCode = null
-                        Toast.makeText(context, "Disconnected from Dom supervisor.", Toast.LENGTH_SHORT).show()
+                                isDisconnecting = false
+                                showDisconnectDialog = false
+                                pairingCode = null
+                                Toast.makeText(context, "Disconnected from Dom supervisor.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     },
                     enabled = !isDisconnecting && !subPrefs.isLocked,
                     variant = GlassButtonVariant.Danger
@@ -339,31 +354,82 @@ fun SubRootScreen(
                                 Toast.makeText(context, "Please configure Server URL in Settings first!", Toast.LENGTH_SHORT).show()
                                 return@GlassButton
                             }
+                            val targetUrl = if (!currentUrl.startsWith("http://") && !currentUrl.startsWith("https://")) {
+                                "http://$currentUrl"
+                            } else {
+                                currentUrl
+                            }
                             isPairingLoading = true
                             AppLogger.i("SubUI", "User tapped 'Generate Pairing PIN'")
 
-                            if (NativeLoader.isNativeLoaded) {
-                                try {
-                                    val res = NativeUnifiedBridge.nativeSubInitPairing(
-                                        currentUrl,
-                                        subPrefs.deviceId,
-                                        "${profile.name} (Sub)"
-                                    )
-                                    val json = JSONObject(res)
-                                    val pin = json.optString("pin", "")
-                                    if (pin.isNotBlank()) {
-                                        pairingCode = pin
-                                    } else {
-                                        Toast.makeText(context, "Pairing generation failed. Check server connection.", Toast.LENGTH_SHORT).show()
+                            coroutineScope.launch(Dispatchers.IO) {
+                                var generatedPin: String? = null
+                                var errorDetail: String? = null
+
+                                // 1. Attempt Native Rust init pairing
+                                if (NativeLoader.isNativeLoaded) {
+                                    try {
+                                        val res = NativeUnifiedBridge.nativeSubInitPairing(
+                                            targetUrl,
+                                            subPrefs.deviceId,
+                                            "${profile.name} (Sub)"
+                                        )
+                                        val json = JSONObject(res)
+                                        val pin = json.optString("pin", "")
+                                        if (pin.isNotBlank()) {
+                                            generatedPin = pin
+                                        } else {
+                                            errorDetail = json.optString("error", "Native response missing PIN")
+                                        }
+                                    } catch (e: Throwable) {
+                                        errorDetail = e.message
                                     }
-                                } catch (e: Throwable) {
-                                    Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
-                                } finally {
-                                    isPairingLoading = false
                                 }
-                            } else {
-                                isPairingLoading = false
-                                Toast.makeText(context, "Native engine loading...", Toast.LENGTH_SHORT).show()
+
+                                // 2. Fallback to direct HTTP POST to /api/pair/init if native failed or was not loaded
+                                if (generatedPin.isNullOrBlank()) {
+                                    try {
+                                        val endpoint = if (targetUrl.endsWith("/api/pair/init")) targetUrl else "$targetUrl/api/pair/init"
+                                        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                                            connectTimeout = 5000
+                                            readTimeout = 5000
+                                            requestMethod = "POST"
+                                            doOutput = true
+                                            setRequestProperty("Content-Type", "application/json")
+                                        }
+                                        val payload = JSONObject().apply {
+                                            put("deviceId", subPrefs.deviceId)
+                                            put("deviceName", "${profile.name} (Sub)")
+                                        }.toString()
+                                        conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                                        val code = conn.responseCode
+                                        if (code in 200..299) {
+                                            val respText = conn.inputStream.bufferedReader().use { it.readText() }
+                                            val json = JSONObject(respText)
+                                            val pin = json.optString("pin", "")
+                                            if (pin.isNotBlank()) {
+                                                generatedPin = pin
+                                            }
+                                        } else {
+                                            errorDetail = "HTTP $code"
+                                        }
+                                        conn.disconnect()
+                                    } catch (httpEx: Throwable) {
+                                        if (errorDetail == null) {
+                                            errorDetail = httpEx.message
+                                        }
+                                    }
+                                }
+
+                                withContext(Dispatchers.Main) {
+                                    isPairingLoading = false
+                                    if (!generatedPin.isNullOrBlank()) {
+                                        pairingCode = generatedPin
+                                    } else {
+                                        val msg = if (!errorDetail.isNullOrBlank()) "Pairing failed: $errorDetail" else "Pairing failed. Check server connection."
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
                             }
                         },
                         enabled = !isPairingLoading,

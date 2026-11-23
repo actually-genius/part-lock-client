@@ -2,6 +2,7 @@ package com.partlock.unified.dom.network
 
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.partlock.unified.bridge.NativeLoader
 import com.partlock.unified.bridge.NativeUnifiedBridge
 import com.partlock.unified.dom.data.DeviceApp
 import com.partlock.unified.dom.data.DomDeviceDetail
@@ -336,13 +337,48 @@ object DomApiClient {
     }
 
     /**
-     * Tests server latency ping.
+     * Tests server latency ping with Native Rust engine and HTTP fallback.
      */
     suspend fun testConnection(serverUrl: String): Long = withContext(Dispatchers.IO) {
-        try {
-            NativeUnifiedBridge.nativeDomTestConnection(serverUrl.trimEnd('/'))
-        } catch (e: Exception) {
-            -1L
+        val clean = serverUrl.trim().trimEnd('/')
+        if (clean.isBlank()) return@withContext -1L
+        val formatted = if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+            "http://$clean"
+        } else {
+            clean
         }
+
+        var latency = -1L
+        if (NativeLoader.isNativeLoaded) {
+            try {
+                latency = NativeUnifiedBridge.nativeDomTestConnection(formatted)
+            } catch (e: Exception) {
+                AppLogger.w(TAG, "Native ping failed: ${e.message}")
+            }
+        }
+
+        if (latency < 0) {
+            try {
+                val pingUrl = if (formatted.endsWith("/api/health")) formatted else "$formatted/api/health"
+                val conn = (java.net.URL(pingUrl).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 4000
+                    readTimeout = 4000
+                    requestMethod = "GET"
+                    instanceFollowRedirects = true
+                }
+                val start = System.currentTimeMillis()
+                conn.connect()
+                val code = conn.responseCode
+                val elapsed = System.currentTimeMillis() - start
+                conn.disconnect()
+                if (code in 200..299) {
+                    latency = elapsed
+                }
+            } catch (e: Exception) {
+                AppLogger.w(TAG, "HTTP fallback ping failed: ${e.message}")
+            }
+        }
+
+        latency
     }
 }

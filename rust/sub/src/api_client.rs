@@ -12,6 +12,16 @@ pub struct ClientApiClient {
 
 pub type SubApiClient = ClientApiClient;
 
+fn format_url(base_url: &str, endpoint: &str) -> String {
+    let clean = base_url.trim().trim_end_matches('/');
+    let ep = endpoint.trim_start_matches('/');
+    if !clean.starts_with("http://") && !clean.starts_with("https://") {
+        format!("http://{}/{}", clean, ep)
+    } else {
+        format!("{}/{}", clean, ep)
+    }
+}
+
 impl Default for ClientApiClient {
     fn default() -> Self {
         Self::new()
@@ -31,7 +41,7 @@ impl ClientApiClient {
 
     /// Pings /api/health and returns round-trip latency in milliseconds.
     pub async fn test_connection(&self, base_url: &str) -> Result<u64> {
-        let url = format!("{}/api/health", base_url.trim_end_matches('/'));
+        let url = format_url(base_url, "api/health");
         let start = Instant::now();
         let resp = self
             .client
@@ -59,7 +69,7 @@ impl ClientApiClient {
         device_name: &str,
         client_public_key: Option<&str>,
     ) -> Result<PairInitResponse> {
-        let url = format!("{}/api/pair/init", server_url.trim_end_matches('/'));
+        let url = format_url(server_url, "api/pair/init");
         let req = PairInitRequest {
             device_id: device_id.to_string(),
             device_name: Some(device_name.to_string()),
@@ -95,7 +105,7 @@ impl ClientApiClient {
         enc_key: &str,
         apps: &[DeviceApp],
     ) -> Result<bool> {
-        let url = format!("{}/api/devices/{}/apps", server_url.trim_end_matches('/'), device_id);
+        let url = format_url(server_url, &format!("api/devices/{}/apps", device_id));
         let raw_json = serde_json::to_string(apps)?;
         let encrypted_payload = encrypt_gcm(raw_json.as_bytes(), enc_key)?;
 
@@ -120,7 +130,7 @@ impl ClientApiClient {
         client_token: &str,
         icons: &HashMap<String, String>,
     ) -> Result<usize> {
-        let url = format!("{}/api/devices/{}/icons", server_url.trim_end_matches('/'), device_id);
+        let url = format_url(server_url, &format!("api/devices/{}/icons", device_id));
         let body = json!({ "icons": icons });
 
         let resp = self
@@ -154,7 +164,7 @@ impl ClientApiClient {
         alert_type: &str,
         details: &str,
     ) -> Result<TamperAlert> {
-        let url = format!("{}/api/devices/{}/alerts", server_url.trim_end_matches('/'), device_id);
+        let url = format_url(server_url, &format!("api/devices/{}/alerts", device_id));
         let body = TamperAlertRequest {
             alert_type: alert_type.to_string(),
             details: details.to_string(),
@@ -189,7 +199,7 @@ impl ClientApiClient {
         device_id: &str,
         token: &str,
     ) -> Result<Option<Device>> {
-        let url = format!("{}/api/devices/{}", server_url.trim_end_matches('/'), device_id);
+        let url = format_url(server_url, &format!("api/devices/{}", device_id));
         let resp = self
             .client
             .get(&url)
@@ -224,7 +234,7 @@ impl ClientApiClient {
         device_id: &str,
         token: &str,
     ) -> Result<bool> {
-        let url = format!("{}/api/devices/{}/disconnect", server_url.trim_end_matches('/'), device_id);
+        let url = format_url(server_url, &format!("api/devices/{}/disconnect", device_id));
         let resp = self
             .client
             .post(&url)

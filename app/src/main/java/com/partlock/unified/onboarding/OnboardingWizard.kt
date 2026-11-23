@@ -197,10 +197,16 @@ fun OnboardingWizard(
                     },
                     onFinish = {
                         val role = selectedRole ?: ProfileRole.SUB
+                        val cleanUrl = serverUrl.trim().trimEnd('/')
+                        val finalUrl = if (cleanUrl.isNotBlank() && !cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+                            "http://$cleanUrl"
+                        } else {
+                            cleanUrl
+                        }
                         val newProfile = Profile(
                             name = profileName.ifBlank { if (role == ProfileRole.DOM) "Dom Profile" else "Sub Device" },
                             role = role,
-                            serverUrl = serverUrl.trim().trimEnd('/')
+                            serverUrl = finalUrl
                         )
                         profileManager.addProfile(newProfile)
                         onComplete(newProfile)
@@ -642,16 +648,25 @@ private fun StepServerSetup(
 
 private suspend fun testConnection(rawUrl: String): String = withContext(Dispatchers.IO) {
     try {
-        val normalized = rawUrl.trim().trimEnd('/')
+        val clean = rawUrl.trim().trimEnd('/')
+        if (clean.isBlank()) return@withContext "FAIL: Empty server URL"
+        val formatted = if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+            "http://$clean"
+        } else {
+            clean
+        }
         val start = System.currentTimeMillis()
-        val url = URL("$normalized/api/health")
+        val endpoint = if (formatted.endsWith("/api/health")) formatted else "$formatted/api/health"
+        val url = URL(endpoint)
         val conn = (url.openConnection() as HttpURLConnection).apply {
-            connectTimeout = 3000
-            readTimeout = 3000
+            connectTimeout = 4000
+            readTimeout = 4000
             requestMethod = "GET"
+            instanceFollowRedirects = true
         }
         val code = conn.responseCode
         val latency = System.currentTimeMillis() - start
+        conn.disconnect()
         if (code in 200..399) {
             "PASS: Connected successfully (${latency}ms)"
         } else {
