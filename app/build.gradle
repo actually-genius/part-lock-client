@@ -13,8 +13,8 @@ android {
         applicationId "com.partlock.unified"
         minSdk 26
         targetSdk 34
-        versionCode 600
-        versionName "0.6.0"
+        versionCode 650
+        versionName "0.6.5"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -148,17 +148,17 @@ afterEvaluate {
                 copy {
                     from apkFile
                     into file("${rootDir}")
-                    rename { "partlock-unified-v0.6.0.apk" }
+                    rename { "partlock-unified-v0.6.5.apk" }
                 }
                 copy {
                     from apkFile
                     into file("${rootDir}/..")
-                    rename { "partlock-unified-v0.6.0.apk" }
+                    rename { "partlock-unified-v0.6.5.apk" }
                 }
                 copy {
                     from apkFile
                     into apkFile.parentFile
-                    rename { "partlock-unified-v0.6.0.apk" }
+                    rename { "partlock-unified-v0.6.5.apk" }
                 }
             }
         }
