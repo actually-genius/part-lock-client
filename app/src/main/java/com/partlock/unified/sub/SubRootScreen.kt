@@ -366,6 +366,24 @@ fun SubRootScreen(
                                 var generatedPin: String? = null
                                 var errorDetail: String? = null
 
+                                fun extractPairingPin(json: JSONObject): String {
+                                    val keys = listOf("pairingCode", "pairing_code", "pin", "code")
+                                    for (k in keys) {
+                                        val v = json.optString(k, "")
+                                        if (v.isNotBlank()) return v
+                                    }
+                                    return ""
+                                }
+
+                                fun extractToken(json: JSONObject): String {
+                                    val keys = listOf("clientToken", "client_token", "authToken", "auth_token", "token")
+                                    for (k in keys) {
+                                        val v = json.optString(k, "")
+                                        if (v.isNotBlank()) return v
+                                    }
+                                    return ""
+                                }
+
                                 // 1. Attempt Native Rust init pairing
                                 if (NativeLoader.isNativeLoaded) {
                                     try {
@@ -375,11 +393,20 @@ fun SubRootScreen(
                                             "${profile.name} (Sub)"
                                         )
                                         val json = JSONObject(res)
-                                        val pin = json.optString("pin", "")
-                                        if (pin.isNotBlank()) {
-                                            generatedPin = pin
+                                        if (json.has("error")) {
+                                            errorDetail = json.optString("error")
                                         } else {
-                                            errorDetail = json.optString("error", "Native response missing PIN")
+                                            val pin = extractPairingPin(json)
+                                            if (pin.isNotBlank()) {
+                                                generatedPin = pin
+                                                val token = extractToken(json)
+                                                if (token.isNotBlank()) {
+                                                    profile.authToken = token
+                                                    profileManager.updateProfile(profile)
+                                                }
+                                            } else {
+                                                errorDetail = "Native response missing pairingCode: $res"
+                                            }
                                         }
                                     } catch (e: Throwable) {
                                         errorDetail = e.message
@@ -403,17 +430,33 @@ fun SubRootScreen(
                                         }.toString()
                                         conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
                                         val code = conn.responseCode
-                                        if (code in 200..299) {
-                                            val respText = conn.inputStream.bufferedReader().use { it.readText() }
-                                            val json = JSONObject(respText)
-                                            val pin = json.optString("pin", "")
-                                            if (pin.isNotBlank()) {
-                                                generatedPin = pin
-                                            }
+                                        val respText = if (code in 200..299) {
+                                            conn.inputStream.bufferedReader().use { it.readText() }
                                         } else {
-                                            errorDetail = "HTTP $code"
+                                            conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
                                         }
                                         conn.disconnect()
+
+                                        val json = try { JSONObject(respText) } catch (_: Throwable) { null }
+                                        if (json != null) {
+                                            if (json.has("error")) {
+                                                errorDetail = json.optString("error")
+                                            } else {
+                                                val pin = extractPairingPin(json)
+                                                if (pin.isNotBlank()) {
+                                                    generatedPin = pin
+                                                    val token = extractToken(json)
+                                                    if (token.isNotBlank()) {
+                                                        profile.authToken = token
+                                                        profileManager.updateProfile(profile)
+                                                    }
+                                                } else {
+                                                    errorDetail = "HTTP response missing pairingCode: $respText"
+                                                }
+                                            }
+                                        } else {
+                                            errorDetail = "HTTP $code: $respText"
+                                        }
                                     } catch (httpEx: Throwable) {
                                         if (errorDetail == null) {
                                             errorDetail = httpEx.message

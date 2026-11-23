@@ -1,4 +1,4 @@
-# PartLock — Unified Android Application (v0.6.5)
+# PartLock — Unified Android Application (v0.6.6)
 
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-purple.svg)](https://kotlinlang.org)
 [![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg)](https://www.rust-lang.org)
@@ -134,4 +134,4 @@ cd rust && cargo test --all && cd ..
 ## 📦 Releases
 
 Prebuilt APKs are available on the [Releases](https://github.com/actually-genius/part-lock-client/releases) page:
-* **`partlock-unified-v0.6.5.apk`** — Complete Unified PartLock Application.
+* **`partlock-unified-v0.6.6.apk`** — Complete Unified PartLock Application.

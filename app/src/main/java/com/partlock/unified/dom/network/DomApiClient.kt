@@ -80,7 +80,13 @@ object DomApiClient {
             val deviceId = json.optString("deviceId", json.optString("device_id", ""))
             val deviceName = json.optString("deviceName", json.optString("device_name", "Sub Device"))
             val clientPubKey = json.optString("clientPublicKey", json.optString("client_public_key", ""))
-            val authToken = json.optString("authToken", json.optString("auth_token", ""))
+            val authToken = json.optString(
+                "controllerAuthToken",
+                json.optString(
+                    "controller_auth_token",
+                    json.optString("authToken", json.optString("auth_token", ""))
+                )
+            )
 
             if (deviceId.isBlank() || authToken.isBlank()) {
                 return@withContext Result.failure(Exception("Invalid pairing response: missing deviceId or authToken"))
