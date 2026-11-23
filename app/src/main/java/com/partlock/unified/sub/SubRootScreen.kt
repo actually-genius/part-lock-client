@@ -1,0 +1,458 @@
+package com.partlock.unified.sub
+
+import android.app.AppOpsManager
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Process
+import android.provider.Settings
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.partlock.unified.bridge.NativeLoader
+import com.partlock.unified.bridge.NativeUnifiedBridge
+import com.partlock.unified.profile.Profile
+import com.partlock.unified.profile.ProfileManager
+import com.partlock.unified.sub.data.SubPreferences
+import com.partlock.unified.sub.service.FocusEnforcementService
+import com.partlock.unified.sub.sync.AutoSyncManager
+import com.partlock.unified.ui.components.GlassButton
+import com.partlock.unified.ui.components.GlassButtonVariant
+import com.partlock.unified.ui.components.GlassCard
+import com.partlock.unified.ui.components.GlassDivider
+import com.partlock.unified.ui.theme.LiquidGlassTheme
+import com.partlock.unified.utils.AppLogger
+import com.partlock.unified.utils.XiaomiHelper
+import org.json.JSONObject
+
+@Composable
+fun SubRootScreen(
+    profile: Profile,
+    onOpenSettings: () -> Unit
+) {
+    val context = LocalContext.current
+    val colors = LiquidGlassTheme.colors
+    val profileManager = remember { ProfileManager.getInstance(context) }
+    val subPrefs = remember(profile.id) { SubPreferences(context, profile.id) }
+
+    var permissions by remember { mutableStateOf(Triple(false, false, false)) }
+    var miuiPopupAllowed by remember { mutableStateOf(true) }
+
+    fun updatePermissions() {
+        val overlay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Settings.canDrawOverlays(context)
+        } else true
+
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName
+            )
+        }
+        val usage = mode == AppOpsManager.MODE_ALLOWED
+        val battery = XiaomiHelper.isIgnoringBatteryOptimizations(context)
+
+        permissions = Triple(overlay, usage, battery)
+        miuiPopupAllowed = XiaomiHelper.isMIUIBackgroundPopupAllowed(context)
+    }
+
+    LaunchedEffect(Unit) {
+        updatePermissions()
+        if (profile.isPaired) {
+            FocusEnforcementService.start(context)
+        }
+    }
+
+    var pairingCode by remember { mutableStateOf<String?>(null) }
+    var isPairingLoading by remember { mutableStateOf(false) }
+    var syncedAppsCount by remember { mutableStateOf(0) }
+    var isDisconnecting by remember { mutableStateOf(false) }
+    var showDisconnectDialog by remember { mutableStateOf(false) }
+
+    if (showDisconnectDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isDisconnecting) showDisconnectDialog = false },
+            title = {
+                Text("Disconnect & Wipe Sub Data?", fontWeight = FontWeight.Bold, color = colors.textPrimary)
+            },
+            text = {
+                Text(
+                    "This will disconnect this Sub profile from its supervisory Dom device and clear all paired keys.",
+                    color = colors.textSecondary
+                )
+            },
+            confirmButton = {
+                GlassButton(
+                    onClick = {
+                        if (subPrefs.isLocked) {
+                            Toast.makeText(context, "Cannot unpair device while lockdown is active!", Toast.LENGTH_SHORT).show()
+                            showDisconnectDialog = false
+                            return@GlassButton
+                        }
+                        isDisconnecting = true
+                        if (NativeLoader.isNativeLoaded && profile.serverUrl.isNotBlank()) {
+                            try {
+                                NativeUnifiedBridge.nativeSubDisconnect(
+                                    profile.serverUrl,
+                                    subPrefs.deviceId,
+                                    profile.authToken ?: ""
+                                )
+                            } catch (_: Throwable) {}
+                        }
+                        profile.isPaired = false
+                        profile.pairedDeviceId = null
+                        profile.pairedDeviceName = null
+                        profile.authToken = null
+                        profileManager.updateProfile(profile)
+
+                        isDisconnecting = false
+                        showDisconnectDialog = false
+                        pairingCode = null
+                        Toast.makeText(context, "Disconnected from Dom supervisor.", Toast.LENGTH_SHORT).show()
+                    },
+                    enabled = !isDisconnecting && !subPrefs.isLocked,
+                    variant = GlassButtonVariant.Danger
+                ) {
+                    Text(if (isDisconnecting) "Disconnecting..." else "Disconnect")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDisconnectDialog = false },
+                    enabled = !isDisconnecting
+                ) {
+                    Text("Cancel", color = colors.textMuted)
+                }
+            },
+            containerColor = colors.surfaceGlassLight
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Core Device Permissions Card
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Core Sub Permissions",
+                    color = colors.textPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                IconButton(onClick = onOpenSettings) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "Settings",
+                        tint = colors.primary
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+
+            PermissionSubRow(
+                title = "Draw Over Other Apps (Overlay)",
+                isGranted = permissions.first,
+                onClick = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        })
+                    }
+                }
+            )
+
+            PermissionSubRow(
+                title = "Usage Access (Detect Active Apps)",
+                isGranted = permissions.second,
+                onClick = {
+                    context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    })
+                }
+            )
+
+            PermissionSubRow(
+                title = "Battery Unrestricted (Background Lock)",
+                isGranted = permissions.third,
+                onClick = {
+                    XiaomiHelper.requestIgnoreBatteryOptimization(context)
+                }
+            )
+        }
+
+        // Xiaomi Optimization Card (if applicable)
+        if (XiaomiHelper.isXiaomi()) {
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Settings, contentDescription = null, tint = colors.warning)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        "Xiaomi / MIUI / HyperOS Optimization",
+                        color = colors.textPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Ensure Autostart and Background Pop-ups are enabled so the Sub lock pops up instantly.",
+                    color = colors.textMuted,
+                    fontSize = 12.sp
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                GlassButton(
+                    onClick = { XiaomiHelper.openAutostartSettings(context) },
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = GlassButtonVariant.Secondary,
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("1. Enable Autostart", fontSize = 13.sp)
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                GlassButton(
+                    onClick = { XiaomiHelper.openMIUIPermissionsEditor(context) },
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = GlassButtonVariant.Outlined,
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        if (miuiPopupAllowed) "2. Background Pop-Ups: Enabled" else "2. Enable Background Pop-Up Windows",
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        }
+
+        // Pairing Section
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    "Pair with Dom Supervisor",
+                    color = colors.textPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.Start)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "Link this Sub profile with your supervisor's Dom device.",
+                    color = colors.textMuted,
+                    fontSize = 13.sp,
+                    modifier = Modifier.align(Alignment.Start)
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                if (profile.isPaired) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = colors.success)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            "Paired to: ${profile.pairedDeviceName ?: profile.pairedDeviceId ?: "Dom Device"}",
+                            color = colors.success,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "Sub Device ID: ${subPrefs.deviceId}",
+                        color = colors.textMuted,
+                        fontSize = 12.sp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    GlassButton(
+                        onClick = { showDisconnectDialog = true },
+                        variant = GlassButtonVariant.Danger,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.LinkOff, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Disconnect from Dom")
+                    }
+                } else if (pairingCode != null) {
+                    Text(
+                        text = pairingCode!!,
+                        color = colors.primary,
+                        fontSize = 42.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 4.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        "Enter this 6-digit PIN on the Dom App",
+                        color = colors.textMuted,
+                        fontSize = 12.sp
+                    )
+                } else {
+                    GlassButton(
+                        onClick = {
+                            val currentUrl = profile.serverUrl.trim().trimEnd('/')
+                            if (currentUrl.isBlank()) {
+                                Toast.makeText(context, "Please configure Server URL in Settings first!", Toast.LENGTH_SHORT).show()
+                                return@GlassButton
+                            }
+                            isPairingLoading = true
+                            AppLogger.i("SubUI", "User tapped 'Generate Pairing PIN'")
+
+                            if (NativeLoader.isNativeLoaded) {
+                                try {
+                                    val res = NativeUnifiedBridge.nativeSubInitPairing(
+                                        currentUrl,
+                                        subPrefs.deviceId,
+                                        "${profile.name} (Sub)"
+                                    )
+                                    val json = JSONObject(res)
+                                    val pin = json.optString("pin", "")
+                                    if (pin.isNotBlank()) {
+                                        pairingCode = pin
+                                    } else {
+                                        Toast.makeText(context, "Pairing generation failed. Check server connection.", Toast.LENGTH_SHORT).show()
+                                    }
+                                } catch (e: Throwable) {
+                                    Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+                                } finally {
+                                    isPairingLoading = false
+                                }
+                            } else {
+                                isPairingLoading = false
+                                Toast.makeText(context, "Native engine loading...", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        enabled = !isPairingLoading,
+                        variant = GlassButtonVariant.Primary,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(if (isPairingLoading) "Generating PIN..." else "Generate Pairing PIN")
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                GlassDivider()
+                Spacer(modifier = Modifier.height(12.dp))
+
+                GlassButton(
+                    onClick = {
+                        AppLogger.i("SubUI", "User tapped 'Scan & Sync Installed Apps'")
+                        AutoSyncManager.getInstance(context).triggerManualSync(profile.id) { success, count ->
+                            syncedAppsCount = count
+                            val msg = if (success) "Successfully synced $count apps with Dom!" else "App sync failed."
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    variant = GlassButtonVariant.Secondary,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (syncedAppsCount > 0) "Apps Synced ($syncedAppsCount)" else "Scan & Sync Installed Apps")
+                }
+            }
+        }
+
+        // Lock Status Card
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                "Current Lock Status",
+                color = colors.textPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .background(
+                            if (subPrefs.isLocked) colors.error else colors.success,
+                            shape = RoundedCornerShape(6.dp)
+                        )
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (subPrefs.isLocked) "FOCUS LOCK ACTIVE" else "IDLE / UNLOCKED",
+                    color = if (subPrefs.isLocked) colors.error else colors.success,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Text(
+                text = "3-Day Local Fail-Safe: Active",
+                color = colors.textMuted,
+                fontSize = 13.sp
+            )
+        }
+    }
+}
+
+@Composable
+fun PermissionSubRow(
+    title: String,
+    isGranted: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = LiquidGlassTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = colors.textSecondary, fontSize = 14.sp)
+        }
+        if (isGranted) {
+            Text("Granted", color = colors.success, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        } else {
+            GlassButton(
+                onClick = onClick,
+                variant = GlassButtonVariant.Secondary,
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Text("Enable", fontSize = 12.sp)
+            }
+        }
+    }
+}

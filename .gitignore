@@ -51,3 +51,9 @@ captures/
 # OS specific
 .DS_Store
 Thumbs.db
+
+# Rust build artifacts
+target/
+**/target/
+rust/target/
+

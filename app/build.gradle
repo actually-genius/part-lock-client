@@ -1,0 +1,170 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+android {
+    namespace 'com.partlock.unified'
+    compileSdk 34
+    ndkVersion '26.3.11579264'
+
+    defaultConfig {
+        applicationId "com.partlock.unified"
+        minSdk 26
+        targetSdk 34
+        versionCode 600
+        versionName "0.6.0"
+
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        vectorDrawables {
+            useSupportLibrary true
+        }
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+        }
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDirs = ['src/main/jniLibs']
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+        freeCompilerArgs += [
+            "-Xskip-metadata-version-check"
+        ]
+    }
+    buildFeatures {
+        compose true
+    }
+    packaging {
+        resources {
+            excludes += '/META-INF/{AL2.0,LGPL2.1}'
+        }
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.8.4'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.4'
+    implementation 'androidx.activity:activity-compose:1.9.1'
+
+    implementation platform('androidx.compose:compose-bom:2024.10.00')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-graphics'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-extended'
+
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.google.code.gson:gson:2.11.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test.espresso:espresso-core:3.6.1'
+}
+
+def rustWorkspaceDir = file("${projectDir}/../rust")
+def unifiedJniLibsDir = file("${projectDir}/src/main/jniLibs")
+
+task buildRustNdk(type: Exec) {
+    description = "Compile unified Rust crate partlock for Android ABIs via cargo-ndk"
+    workingDir = rustWorkspaceDir
+
+    def ndkDir = android.ndkDirectory ?: file("/home/genie/tools/android-sdk/ndk/26.3.11579264")
+    def cargoBin = "${System.getProperty('user.home')}/.cargo/bin"
+    def currentPath = System.getenv('PATH') ?: ''
+
+    environment "ANDROID_NDK_HOME", ndkDir.absolutePath
+    environment "NDK_HOME", ndkDir.absolutePath
+    environment "PATH", "${cargoBin}:${currentPath}"
+
+    commandLine "cargo", "ndk",
+            "-t", "arm64-v8a",
+            "-t", "armeabi-v7a",
+            "-t", "x86_64",
+            "-o", unifiedJniLibsDir.absolutePath,
+            "build", "--release",
+            "-p", "partlock"
+
+    onlyIf { file("${rustWorkspaceDir}/Cargo.toml").exists() }
+    outputs.dir(unifiedJniLibsDir)
+}
+
+task buildRustHost(type: Exec) {
+    description = "Compile unified Rust crate partlock for host platform (desktop tests)"
+    workingDir = rustWorkspaceDir
+    def cargoBin = "${System.getProperty('user.home')}/.cargo/bin"
+    def currentPath = System.getenv('PATH') ?: ''
+    environment "PATH", "${cargoBin}:${currentPath}"
+
+    commandLine "cargo", "build", "--release", "-p", "partlock"
+
+    onlyIf { file("${rustWorkspaceDir}/Cargo.toml").exists() }
+    outputs.file(file("${rustWorkspaceDir}/target/release/libpartlock.so"))
+}
+
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach {
+    if (file("${rustWorkspaceDir}/Cargo.toml").exists()) {
+        dependsOn buildRustNdk
+    }
+}
+
+tasks.withType(Test).configureEach {
+    if (file("${rustWorkspaceDir}/Cargo.toml").exists()) {
+        dependsOn buildRustHost
+    }
+    systemProperty "java.library.path", "${rustWorkspaceDir}/target/release:${rustWorkspaceDir}/target/debug:${unifiedJniLibsDir}/x86_64"
+}
+
+afterEvaluate {
+    tasks.register("copyUnifiedApk") {
+        dependsOn "assembleDebug"
+        doLast {
+            def apkFile = file("${buildDir}/outputs/apk/debug/app-debug.apk")
+            if (apkFile.exists()) {
+                copy {
+                    from apkFile
+                    into file("${rootDir}")
+                    rename { "partlock-unified-v0.6.0.apk" }
+                }
+                copy {
+                    from apkFile
+                    into file("${rootDir}/..")
+                    rename { "partlock-unified-v0.6.0.apk" }
+                }
+                copy {
+                    from apkFile
+                    into apkFile.parentFile
+                    rename { "partlock-unified-v0.6.0.apk" }
+                }
+            }
+        }
+    }
+
+    tasks.named("assembleDebug").configure {
+        finalizedBy("copyUnifiedApk")
+    }
+}

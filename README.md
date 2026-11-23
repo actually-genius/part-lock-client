@@ -1,79 +1,137 @@
-# PartLock Android Client Applications
+# PartLock — Unified Android Application (v0.6.0)
 
-This repository contains the native Android applications for the **PartLock** study accountability ecosystem:
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-purple.svg)](https://kotlinlang.org)
+[![Rust](https://img.shields.io/badge/Rust-1.80%2B-orange.svg)](https://www.rust-lang.org)
+[![Compose](https://img.shields.io/badge/Jetpack%20Compose-2024.10.00-blue.svg)](https://developer.android.com/jetpack/compose)
+[![Liquid Glass](https://img.shields.io/badge/UI-Lumen%20Glass%20AGSL-cyan.svg)](https://github.com/SubhankarCodeGeek/lumen-glass)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-1. **`client-android` (Partner's Study Phone):** Foreground focus lock, restricted app enforcement, allowed apps launcher, 3-day hardware fail-safe, and anti-tamper monitoring.
-2. **`controller-android` (Accountability Partner Phone):** Remote app manager, ECDSA P-256 cryptographic action signer, focus session duration manager, and real-time tamper alert receiver.
+**PartLock** is a mutual study accountability and digital focus ecosystem. This repository contains the **Unified PartLock Android Application**, which brings both **Dom** (Controller) and **Sub** (Client) roles together into a single application with multi-profile parallel concurrency, a sequential permission gate, and an embedded native Rust core.
+
+> [!NOTE]
+> The legacy standalone separate applications are preserved on the [`Legacy`](https://github.com/actually-genius/part-lock-client/tree/Legacy) branch.
 
 ---
 
-## 🏛️ Ecosystem Overview
+## 🌟 Key Features
 
-```
-┌─────────────────────────────────────────┐               ┌─────────────────────────────────────────┐
-│             client-android              │  WebSocket /  │           controller-android            │
-│         (Partner's Study Phone)         │     HTTPS     │        (Accountability Partner)         │
-│                                         │ <===========> │                                         │
-│ • UsageStats app monitoring service     │    (Server)   │ • ECDSA P-256 private key generation    │
-│ • Jetpack Compose lock overlay          │               │ • Cryptographically signs lock actions  │
-│ • Independent ECC signature verification│               │ • Remote Allow / Block app catalogue    │
-│ • Hardware AlarmManager 3-day fail-safe │               │ • Session countdown & duration controls │
-│ • Tamper detection & real-time alerts   │               │ • Real-time tamper notifications        │
-└─────────────────────────────────────────┘               └─────────────────────────────────────────┘
+### 1. 🎭 Dom & Sub Dual Role Engine
+- **Dom (Supervising Partner):** Pairs with partner devices, reviews installed apps, cryptographically signs lock/unlock commands via NIST P-256 ECDSA, and monitors real-time tamper alerts.
+- **Sub (Study Device):** Enforces foreground app restrictions, displays floating focus lock overlays (`SYSTEM_ALERT_WINDOW`), launches allowed apps, and enforces an offline-resilient 72-hour hardware failsafe timer.
+
+### 2. ⚡ Multi-Profile Parallel Architecture
+- A single physical phone can host **multiple profiles** concurrently.
+- Each profile is assigned either the **Dom** or **Sub** role.
+- **True Parallel Execution:** A device can act as the **Dom of device A** and simultaneously as the **Sub of device B**. The Sub foreground service continues running its lock enforcement and 72-hour timer in the background without interruption while the user operates their Dom dashboard.
+
+### 3. 🛡️ 3-Step Onboarding Wizard with Sequential Permission Gate
+On first launch or when tapping **`+` (Add Profile)**:
+1. **Role Selection:** Choose between **Dom** or **Sub**. (Role is changeable later in Settings **only if the profile is currently unpaired**).
+2. **Step-by-Step Permission Gate:** Permissions are requested **strictly one by one** with informative guidance cards. The **"Next"** button remains locked until the current permission is confirmed granted:
+   - **Sub:** Overlay (`SYSTEM_ALERT_WINDOW`), Usage Access (`PACKAGE_USAGE_STATS`), Notifications (`POST_NOTIFICATIONS`), Battery Optimization exemption.
+   - **Dom:** Notifications (high-priority tamper alerts), Battery Optimization exemption.
+3. **Server Setup:** Enter the relay server URL with an instantaneous live latency ping test before finishing onboarding.
+
+### 4. 💎 Liquid Glass UI with Lumen Glass
+- Powered by `com.subhankar.lumenglass` AGSL runtime shaders with toric meniscus refraction, `0.08f` chromatic dispersion, 360° perimeter highlights, and automatic frost fallback on API < 33.
+- **7-Tab Separated Settings:** `[ Appearance ] [ Sync ] [ Icons ] [ Lockdown ] [ Network ] [ Diagnostics ] [ Profile & Role ]`.
+
+### 5. 🦀 Embedded Native Rust Core (`rust/`)
+- Compiled via `cargo-ndk` into a single unified shared library `libpartlock.so` across `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
+- **`common`:** NIST P-256 ECDSA key generation & verification, AES-256-GCM encryption/decryption, SHA-256 Canonical JSON hashing.
+- **`dom`:** Multi-account persistence, pairing confirmation, and signed action dispatch.
+- **`sub`:** 72-hour failsafe clamp bounds, inventory delta hashing, and token storage.
+
+---
+
+## 🏛️ System Architecture
+
+```text
+┌────────────────────────────────────────────────────────────────────────┐
+│                        PartLock Unified Android                        │
+│                 (Jetpack Compose + Lumen Glass Engine)                 │
+├───────────────────────────────────┬────────────────────────────────────┤
+│           Dom Profiles            │            Sub Profiles            │
+│   • Multi-Device Supervision      │   • Floating Lock Overlay          │
+│   • App Whitelist/Blacklist Push  │   • UsageStats Foreground Monitor  │
+│   • Real-Time Tamper Alerts       │   • 72h Offline Failsafe Clamp     │
+│   • Cryptographic Action Signer   │   • Encrypted App Auto-Sync        │
+├───────────────────────────────────┴────────────────────────────────────┤
+│             com.partlock.unified.bridge.NativeUnifiedBridge            │
+│                                  │ (JNI)                               │
+│                                  ▼                                     │
+│                     rust/partlock (libpartlock.so)                     │
+│      [partlock-common]     [partlock-dom]     [partlock-sub]           │
+└──────────────────────────────────┬─────────────────────────────────────┘
+                                   │ HTTPS / WebSockets
+                                   ▼
+                ┌─────────────────────────────────────┐
+                │        Node.js Relay Server         │
+                │ (https://github.com/actually-genius/│
+                │             part-lock)              │
+                └─────────────────────────────────────┘
 ```
 
 ---
 
 ## 📂 Project Structure
 
-* **[`client-android/`](./client-android)** — Target app installed on the device being locked.
-  * Foreground service with `UsageStatsManager` monitoring.
-  * System overlay (`SYSTEM_ALERT_WINDOW`) displaying forbidden app block screens.
-  * `EccVerifier.kt` for local validation of controller ECDSA signatures before enacting locks.
-  * Offline-resilient 72-hour `AlarmManager` failsafe.
-  * See [client-android/README.md](./client-android/README.md) for details.
-
-* **[`controller-android/`](./controller-android)** — Controller app used by the accountability partner.
-  * Hardware-backed / Android KeyStore ECDSA P-256 (`secp256r1`) key pair management.
-  * Cryptographic signing for `LOCK_DEVICE`, `UNLOCK_DEVICE`, and `UPDATE_POLICY`.
-  * Real-time WebSocket connection to server relay for alerts and app lists.
-  * See [controller-android/README.md](./controller-android/README.md) for details.
+```text
+.
+├── app/                  # Android application module (Kotlin + Compose)
+│   ├── src/main/java/com/partlock/unified/
+│   │   ├── bridge/       # NativeUnifiedBridge JNI bindings & loader
+│   │   ├── dom/          # Dom screens, pairing, app manager, focus control
+│   │   ├── sub/          # Sub screens, overlay manager, focus service, sync
+│   │   ├── onboarding/   # 3-step wizard with sequential permission gates
+│   │   ├── profile/      # Multi-profile manager & role-switch invariants
+│   │   └── ui/           # Lumen Glass components, theme, & 7-tab Settings
+│   └── src/test/         # 56 JVM unit tests (Dom, Sub, Profile, JNI)
+├── rust/                 # Embedded Rust Cargo workspace
+│   ├── Cargo.toml        # Workspace manifest
+│   ├── common/           # NIST P-256, AES-256-GCM, Canonical JSON
+│   ├── dom/              # Dom account store, pairing, command signing
+│   ├── sub/              # Sub token store, 72h failsafe clamping, sync engine
+│   └── partlock/         # Unified cdylib generating libpartlock.so (34 JNI exports)
+├── docs/                 # Architecture diagrams, migration logs, & specifications
+├── build.gradle          # Root Gradle build script
+├── settings.gradle       # Root settings configuration
+└── gradle.properties     # JVM & AndroidX compiler properties
+```
 
 ---
 
-## 🔐 Cryptography & Safety Guarantees
+## 🛠️ Building & Running
 
-* **ECDSA with Curve P-256 (`secp256r1`) + SHA-256**: The controller's private key never leaves the controller device. Signed payloads include timestamps and single-use nonces to eliminate replay attacks.
-* **3-Day Local Fail-Safe Guarantee**: To prevent accidental lockouts or emergency issues, locks are strictly capped at 72 hours. An independent hardware alarm wakes up the client phone to unlock even if offline or in airplane mode.
-* **Tamper & Bypass Alerts**: Revoking permissions or attempting to force-stop the client app in Android Settings immediately dispatches high-priority push alerts to the controller.
+### Requirements
+- **Android Studio:** Hedgehog (2023.1.1) or newer.
+- **Android SDK:** `compileSdk 34`, `minSdk 26` (Android 8.0+).
+- **Rust Toolchain:** `stable` with `cargo-ndk` (for native compilation).
+- **NDK:** 26.3.11579264 or compatible.
 
----
-
-## 🛠️ Requirements & Building
-
-* **Android Studio:** Hedgehog (2023.1.1) or newer recommended.
-* **Android SDK:** `compileSdk 34`, `minSdk 26` (Android 8.0+).
-* **Kotlin:** `2.0.21` with Jetpack Compose compiler.
-* **Gradle:** 8.5.2+
-
-### Quick Start:
+### Open in Android Studio
 1. Clone the repository:
    ```bash
    git clone https://github.com/actually-genius/part-lock-client.git
    ```
-2. Open either `client-android` or `controller-android` as a project in Android Studio.
-3. Configure the backend server address under settings (supports local LAN, Android emulator `10.0.2.2:3001`, or public server URL).
-4. Build and install via Gradle or Android Studio:
-   ```bash
-   # Build client APK
-   cd client-android && ./gradlew assembleDebug
+2. Open the cloned folder directly in Android Studio (`File > Open...`).
+3. Android Studio will automatically configure the Gradle project and detect the `:app` module.
 
-   # Build controller APK
-   cd controller-android && ./gradlew assembleDebug
-   ```
+### Command-Line Build & Testing
+```bash
+# Run all JVM unit tests (56 tests)
+./gradlew test
+
+# Run native Rust workspace tests (26 tests)
+cd rust && cargo test --all && cd ..
+
+# Assemble debug APK (bundles libpartlock.so for arm64-v8a, armeabi-v7a, x86_64)
+./gradlew assembleDebug
+```
 
 ---
 
-## 🔗 Related Repositories
+## 📦 Releases
 
-* [part-lock](https://github.com/actually-genius/part-lock) — Node.js WebSocket relay, pairing PIN coordinator, and signature verification backend.
+Prebuilt APKs are available on the [Releases](https://github.com/actually-genius/part-lock-client/releases) page:
+* **`partlock-unified-v0.6.0.apk`** — Complete Unified PartLock Application.
