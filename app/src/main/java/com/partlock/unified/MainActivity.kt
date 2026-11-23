@@ -28,6 +28,7 @@ import com.partlock.unified.onboarding.PermissionChecker
 import com.partlock.unified.profile.Profile
 import com.partlock.unified.profile.ProfileManager
 import com.partlock.unified.profile.ProfileRole
+import com.partlock.unified.sub.service.FocusEnforcementService
 import com.partlock.unified.sub.SubRootScreen
 import com.partlock.unified.ui.components.AmbientBackdropGlow
 import com.partlock.unified.ui.components.GlassCard
@@ -45,6 +46,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         profileManager = (application as UnifiedApp).profileManager
+
+        // Ensure background enforcement service is running if any paired Sub profile exists
+        if (profileManager.getAllProfiles().any { it.role == ProfileRole.SUB && it.isPaired }) {
+            FocusEnforcementService.start(this)
+        }
 
         setContent {
             val profilesState = remember { mutableStateOf(profileManager.getAllProfiles()) }

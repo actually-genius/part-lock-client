@@ -117,30 +117,98 @@ object DomApiClient {
         deviceId: String,
         authToken: String
     ): Result<DomDeviceDetail> = withContext(Dispatchers.IO) {
-        try {
-            val respJson = NativeUnifiedBridge.nativeDomFetchDevice(
-                serverUrl = serverUrl.trimEnd('/'),
-                deviceId = deviceId,
-                authToken = authToken
-            )
+        val cleanServer = if (!serverUrl.startsWith("http://") && !serverUrl.startsWith("https://")) {
+            "http://${serverUrl.trim().trimEnd('/')}"
+        } else {
+            serverUrl.trim().trimEnd('/')
+        }
 
-            val json = JSONObject(respJson)
-            if (json.has("error")) {
-                return@withContext Result.failure(Exception(json.getString("error")))
+        var jsonStr: String? = null
+
+        // 1. Try native Rust bridge
+        if (NativeLoader.isNativeLoaded && authToken.isNotBlank()) {
+            try {
+                val respJson = NativeUnifiedBridge.nativeDomFetchDevice(
+                    serverUrl = cleanServer,
+                    deviceId = deviceId,
+                    authToken = authToken
+                )
+                if (respJson.isNotBlank() && (!respJson.startsWith("{") || !respJson.contains("\"error\""))) {
+                    jsonStr = respJson
+                }
+            } catch (e: Throwable) {
+                AppLogger.w(TAG, "Native fetchDevice failed: ${e.message}, attempting HTTP fallback...")
+            }
+        }
+
+        // 2. HTTP GET Fallback
+        if (jsonStr == null) {
+            try {
+                val endpoint = "$cleanServer/api/devices/$deviceId"
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    requestMethod = "GET"
+                    setRequestProperty("Authorization", "Bearer $authToken")
+                    setRequestProperty("Accept", "application/json")
+                }
+                val code = conn.responseCode
+                val body = if (code in 200..299) {
+                    conn.inputStream.bufferedReader().use { it.readText() }
+                } else {
+                    conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+                }
+                conn.disconnect()
+                if (code in 200..299 && body.isNotBlank()) {
+                    jsonStr = body
+                } else {
+                    return@withContext Result.failure(Exception("HTTP $code: $body"))
+                }
+            } catch (e: Exception) {
+                AppLogger.e(TAG, "HTTP fetchDevice error for $deviceId: ${e.message}", e)
+                return@withContext Result.failure(e)
+            }
+        }
+
+        try {
+            val root = JSONObject(jsonStr)
+            if (root.has("error")) {
+                return@withContext Result.failure(Exception(root.getString("error")))
             }
 
-            val isLocked = json.optBoolean("isLocked", json.optBoolean("locked", false))
-            val lockExpiresAt = if (json.has("lockExpiresAt") && !json.isNull("lockExpiresAt")) {
-                json.getLong("lockExpiresAt")
-            } else if (json.has("lock_expires_at") && !json.isNull("lock_expires_at")) {
-                json.getLong("lock_expires_at")
-            } else null
+            val devObj = root.optJSONObject("device") ?: root
+            val lockObj = devObj.optJSONObject("lockState") ?: devObj.optJSONObject("lock_state")
 
-            val totalApps = json.optInt("totalApps", json.optInt("total_apps", 0))
-            val blockedApps = json.optInt("blockedApps", json.optInt("blocked_apps", 0))
-            val alertsCount = json.optInt("alertsCount", json.optInt("alerts_count", 0))
-            val name = json.optString("deviceName", json.optString("name", "Sub Device"))
-            val mode = json.optString("lockdownMode", json.optString("lockdown_mode", "APPS_LOCKDOWN"))
+            val isLocked = lockObj?.optBoolean("isLocked", lockObj.optBoolean("locked", false))
+                ?: devObj.optBoolean("isLocked", devObj.optBoolean("locked", false))
+
+            val lockExpiresAt = lockObj?.optLong("expiresAt", 0L)?.takeIf { it > 0 }
+                ?: lockObj?.optLong("lockExpiresAt", 0L)?.takeIf { it > 0 }
+                ?: lockObj?.optLong("expires_at", 0L)?.takeIf { it > 0 }
+                ?: devObj.optLong("lockExpiresAt", 0L).takeIf { it > 0 }
+                ?: devObj.optLong("lock_expires_at", 0L).takeIf { it > 0 }
+
+            val mode = lockObj?.optString("mode", lockObj.optString("lockdownMode", lockObj.optString("lockdown_mode", "APPS_LOCKDOWN")))
+                ?: devObj.optString("lockdownMode", devObj.optString("lockdown_mode", "APPS_LOCKDOWN"))
+
+            val policyObj = devObj.optJSONObject("policy")
+            val allowedList = mutableListOf<String>()
+            val blockedList = mutableListOf<String>()
+
+            val allowArr = policyObj?.optJSONArray("allowedPackages") ?: policyObj?.optJSONArray("allowed_packages")
+            if (allowArr != null) {
+                for (i in 0 until allowArr.length()) allowedList.add(allowArr.getString(i))
+            }
+
+            val blockArr = policyObj?.optJSONArray("blockedPackages") ?: policyObj?.optJSONArray("blocked_packages")
+            if (blockArr != null) {
+                for (i in 0 until blockArr.length()) blockedList.add(blockArr.getString(i))
+            }
+
+            val totalApps = devObj.optInt("totalApps", devObj.optInt("total_apps", 0))
+            val blockedApps = if (blockedList.isNotEmpty()) blockedList.size else devObj.optInt("blockedApps", devObj.optInt("blocked_apps", 0))
+            val alertsCount = devObj.optInt("alertsCount", devObj.optInt("alerts_count", 0))
+            val name = devObj.optString("deviceName", devObj.optString("name", "Sub Device"))
 
             val detail = DomDeviceDetail(
                 deviceId = deviceId,
@@ -150,11 +218,13 @@ object DomApiClient {
                 lockdownMode = mode,
                 totalApps = totalApps,
                 blockedApps = blockedApps,
-                alertsCount = alertsCount
+                alertsCount = alertsCount,
+                allowedPackages = allowedList,
+                blockedPackages = blockedList
             )
             Result.success(detail)
         } catch (e: Exception) {
-            AppLogger.e(TAG, "Failed to fetch device details for $deviceId", e)
+            AppLogger.e(TAG, "Failed to parse device details for $deviceId: ${e.message}", e)
             Result.failure(e)
         }
     }
@@ -344,8 +414,10 @@ object DomApiClient {
             val bodyJson = JSONObject().apply {
                 put("mode", mode)
                 put("lockdownMode", mode)
+                val now = System.currentTimeMillis()
                 val params = JSONObject().apply {
                     put("durationMs", durationMs)
+                    put("expiresAt", now + durationMs)
                     put("mode", mode)
                     put("lockdownMode", mode)
                     put("allowedPackages", JSONArray(allowedPackages))

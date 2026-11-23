@@ -136,22 +136,25 @@ class SubPreferences(private val prefs: SharedPreferences, val profileId: String
      */
     fun setLocked(requestedExpiresAt: Long, nonce: String, mode: String? = null) {
         val now = System.currentTimeMillis()
+        val minExpiry = now + 60_000L
+        val validRequested = if (requestedExpiresAt <= now) {
+            now + 60 * 60 * 1000L
+        } else {
+            requestedExpiresAt
+        }
+
         val finalExpiry = if (NativeLoader.isNativeLoaded) {
             try {
-                if (requestedExpiresAt <= now) {
-                    requestedExpiresAt
-                } else {
-                    val dur = requestedExpiresAt - now
-                    val clampedDur = NativeUnifiedBridge.nativeSubClampLockDuration(dur)
-                    now + clampedDur
-                }
+                val dur = validRequested - now
+                val clampedDur = NativeUnifiedBridge.nativeSubClampLockDuration(dur)
+                now + clampedDur
             } catch (_: Throwable) {
                 val maxExpiry = now + MAX_LOCK_DURATION_MS
-                if (requestedExpiresAt in 1..maxExpiry) requestedExpiresAt else maxExpiry
+                validRequested.coerceIn(minExpiry, maxExpiry)
             }
         } else {
             val maxExpiry = now + MAX_LOCK_DURATION_MS
-            if (requestedExpiresAt in 1..maxExpiry) requestedExpiresAt else maxExpiry
+            validRequested.coerceIn(minExpiry, maxExpiry)
         }
 
         val editor = prefs.edit()
@@ -194,8 +197,8 @@ class SubPreferences(private val prefs: SharedPreferences, val profileId: String
         if (!isLocked) return false
         if (packageName.isEmpty()) return false
 
-        // Emergency & system exemptions always take priority
-        if (EmergencyHelper.isEmergencyOrSystemPackage(context, packageName)) {
+        // Emergency & PartLock exemptions always take priority
+        if (EmergencyHelper.isEmergencyDialerOrPartLock(context, packageName)) {
             return false
         }
 
@@ -205,10 +208,14 @@ class SubPreferences(private val prefs: SharedPreferences, val profileId: String
         }
 
         return if (isFullLockdown()) {
-            // Full Lockdown blocks all non-allowed packages
+            // Full Lockdown blocks all non-allowed packages including Home Launcher
             true
         } else {
-            // Apps Lockdown blocks only packages explicitly listed in blockedPackages
+            // Apps Lockdown: Home launcher is allowed so user can navigate to allowed apps
+            if (EmergencyHelper.isHomeLauncher(context, packageName)) {
+                return false
+            }
+            // Blocked packages
             blockedPackages.contains(packageName)
         }
     }

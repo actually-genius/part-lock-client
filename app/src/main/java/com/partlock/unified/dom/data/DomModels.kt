@@ -37,5 +37,7 @@ data class DomDeviceDetail(
     val totalApps: Int = 0,
     val blockedApps: Int = 0,
     val alertsCount: Int = 0,
-    val lastSeen: Long = System.currentTimeMillis()
+    val lastSeen: Long = System.currentTimeMillis(),
+    val allowedPackages: List<String> = emptyList(),
+    val blockedPackages: List<String> = emptyList()
 )

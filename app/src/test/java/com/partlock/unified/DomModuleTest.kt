@@ -99,7 +99,9 @@ class DomModuleTest {
             lockdownMode = "FULL_LOCKDOWN",
             totalApps = 45,
             blockedApps = 12,
-            alertsCount = 2
+            alertsCount = 2,
+            allowedPackages = listOf("com.android.phone"),
+            blockedPackages = listOf("com.instagram.android")
         )
 
         assertEquals("sub_device_abc", detail.deviceId)
@@ -110,6 +112,8 @@ class DomModuleTest {
         assertEquals(45, detail.totalApps)
         assertEquals(12, detail.blockedApps)
         assertEquals(2, detail.alertsCount)
+        assertEquals(listOf("com.android.phone"), detail.allowedPackages)
+        assertEquals(listOf("com.instagram.android"), detail.blockedPackages)
     }
 
     @Test

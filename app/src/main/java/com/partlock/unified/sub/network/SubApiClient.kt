@@ -217,14 +217,14 @@ class SubApiClient private constructor(private val context: Context) {
                 // 2. Sync policy
                 val policy = dev.optJSONObject("policy")
                 if (policy != null) {
-                    val allowArr = policy.optJSONArray("allowedPackages")
-                    if (allowArr != null) {
+                    val allowArr = policy.optJSONArray("allowedPackages") ?: policy.optJSONArray("allowed_packages")
+                    if (allowArr != null && allowArr.length() > 0) {
                         val set = mutableSetOf<String>()
                         for (i in 0 until allowArr.length()) set.add(allowArr.getString(i))
                         if (set.isNotEmpty()) subPrefs.allowedPackages = set
                     }
-                    val blockArr = policy.optJSONArray("blockedPackages")
-                    if (blockArr != null) {
+                    val blockArr = policy.optJSONArray("blockedPackages") ?: policy.optJSONArray("blocked_packages")
+                    if (blockArr != null && blockArr.length() > 0) {
                         val set = mutableSetOf<String>()
                         for (i in 0 until blockArr.length()) set.add(blockArr.getString(i))
                         subPrefs.blockedPackages = set
@@ -233,19 +233,22 @@ class SubApiClient private constructor(private val context: Context) {
                 }
 
                 // 3. Sync lock state
-                val lockObj = dev.optJSONObject("lockState")
+                val lockObj = dev.optJSONObject("lockState") ?: dev.optJSONObject("lock_state")
                 if (lockObj != null) {
-                    val serverLocked = lockObj.optBoolean("isLocked", false)
-                    val expiresAt = lockObj.optLong("expiresAt", 0L)
-                    val nonce = lockObj.optString("sessionNonce", "")
-                    val mode = lockObj.optString("mode", lockObj.optString("lockdownMode", profile.lockdownMode))
+                    val serverLocked = lockObj.optBoolean("isLocked", lockObj.optBoolean("locked", false))
+                    val expiresAt = lockObj.optLong("expiresAt", lockObj.optLong("expires_at", lockObj.optLong("lockExpiresAt", 0L)))
+                    val nonce = lockObj.optString("sessionNonce", lockObj.optString("session_nonce", ""))
+                    val mode = lockObj.optString("mode", lockObj.optString("lockdownMode", lockObj.optString("lockdown_mode", profile.lockdownMode)))
                     val now = System.currentTimeMillis()
 
                     if (serverLocked && expiresAt > now) {
                         if (!subPrefs.isLocked || subPrefs.expiresAt != expiresAt) {
                             AppLogger.i(TAG, "Server lock active! Locking Sub device ${profile.name} until $expiresAt (mode=$mode)")
                             subPrefs.setLocked(expiresAt, nonce, mode)
-                            runOnMain { onLockStateChanged?.invoke(profile.id, true) }
+                            runOnMain {
+                                onLockStateChanged?.invoke(profile.id, true)
+                                FocusEnforcementService.start(context)
+                            }
                         }
                     } else if (!serverLocked && subPrefs.isLocked) {
                         AppLogger.i(TAG, "Server lock cleared! Unlocking Sub device ${profile.name}")
@@ -375,31 +378,51 @@ class SubApiClient private constructor(private val context: Context) {
                         ?: msg.optJSONObject("signedPayload")?.optJSONObject("params")
                         ?: msg.optJSONObject("lockState")
 
-                    val expiresAt = params?.optLong("expiresAt")
-                        ?: (System.currentTimeMillis() + 60 * 60 * 1000L)
-                    val nonce = msg.optString("nonce").ifEmpty {
-                        msg.optJSONObject("signedPayload")?.optString("nonce") ?: "ws_${System.currentTimeMillis()}"
+                    val rawExpires = params?.optLong("expiresAt", 0L)
+                        ?: msg.optJSONObject("lockState")?.optLong("expiresAt", 0L)
+                        ?: 0L
+                    val durationMs = params?.optLong("durationMs", 0L)
+                        ?: msg.optJSONObject("lockState")?.optLong("durationMs", 0L)
+                        ?: 0L
+
+                    val expiresAt = when {
+                        rawExpires > System.currentTimeMillis() -> rawExpires
+                        durationMs > 0L -> System.currentTimeMillis() + durationMs
+                        else -> System.currentTimeMillis() + 60 * 60 * 1000L
                     }
-                    val mode = params?.optString("mode", params.optString("lockdownMode", profile.lockdownMode))
+
+                    val nonce = msg.optString("nonce").ifEmpty {
+                        msg.optJSONObject("signedPayload")?.optString("nonce")
+                            ?: msg.optJSONObject("lockState")?.optString("sessionNonce")
+                            ?: "ws_${System.currentTimeMillis()}"
+                    }
+                    val mode = params?.optString("mode", params.optString("lockdownMode", ""))?.takeIf { it.isNotBlank() }
+                        ?: msg.optJSONObject("lockState")?.optString("mode", "")?.takeIf { it.isNotBlank() }
                         ?: profile.lockdownMode
 
                     subPrefs.setLocked(expiresAt, nonce, mode)
 
-                    if (params?.has("allowedPackages") == true) {
-                        val arr = params.getJSONArray("allowedPackages")
+                    val allowArr = params?.optJSONArray("allowedPackages")
+                        ?: msg.optJSONObject("policy")?.optJSONArray("allowedPackages")
+                    if (allowArr != null && allowArr.length() > 0) {
                         val set = mutableSetOf<String>()
-                        for (i in 0 until arr.length()) set.add(arr.getString(i))
+                        for (i in 0 until allowArr.length()) set.add(allowArr.getString(i))
                         if (set.isNotEmpty()) subPrefs.allowedPackages = set
                     }
-                    if (params?.has("blockedPackages") == true) {
-                        val arr = params.getJSONArray("blockedPackages")
+
+                    val blockArr = params?.optJSONArray("blockedPackages")
+                        ?: msg.optJSONObject("policy")?.optJSONArray("blockedPackages")
+                    if (blockArr != null && blockArr.length() > 0) {
                         val set = mutableSetOf<String>()
-                        for (i in 0 until arr.length()) set.add(arr.getString(i))
+                        for (i in 0 until blockArr.length()) set.add(blockArr.getString(i))
                         subPrefs.blockedPackages = set
                     }
 
-                    AppLogger.i(TAG, "COMMAND_LOCK enforced for ${profile.name} until $expiresAt (mode=$mode)")
-                    runOnMain { onLockStateChanged?.invoke(profile.id, true) }
+                    AppLogger.i(TAG, "COMMAND_LOCK enforced for ${profile.name} until $expiresAt (mode=$mode, blockedCount=${subPrefs.blockedPackages.size})")
+                    runOnMain {
+                        onLockStateChanged?.invoke(profile.id, true)
+                        FocusEnforcementService.start(context)
+                    }
                 }
 
                 "COMMAND_UNLOCK" -> {

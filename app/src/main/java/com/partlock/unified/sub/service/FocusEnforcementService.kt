@@ -79,8 +79,10 @@ class FocusEnforcementService : Service() {
                         .firstOrNull { it.isLocked }
                     if (activeLockedPrefs != null) {
                         val fg = getForegroundPackageName()
-                        if (fg.isNotEmpty() && activeLockedPrefs.isPackageBlocked(this@FocusEnforcementService, fg)) {
-                            enforceBlock(fg, activeLockedPrefs)
+                        val isFull = activeLockedPrefs.isFullLockdown()
+                        val shouldBlock = activeLockedPrefs.isPackageBlocked(this@FocusEnforcementService, fg)
+                        if (isFull || (fg.isNotEmpty() && shouldBlock)) {
+                            enforceBlock(fg.ifEmpty { "device" }, activeLockedPrefs, isFullLockdown = isFull)
                         }
                     }
                 }
@@ -207,33 +209,42 @@ class FocusEnforcementService : Service() {
 
                         // 3. Inspect Foreground App
                         val foregroundPkg = getForegroundPackageName()
-                        if (foregroundPkg.isNotEmpty()) {
-                            // If user is inside PartLock itself or an emergency dialer, exempt and hide overlay
-                            if (EmergencyHelper.isEmergencyDialerOrPartLock(this@FocusEnforcementService, foregroundPkg)) {
-                                overlayManager.hide()
-                                delay(250)
-                                continue
-                            }
 
-                            // Tamper Detection: User attempting to force-stop or uninstall in settings
-                            if (foregroundPkg == "com.android.settings") {
-                                if (VpnHelper.isVpnSettingsLaunchExpected()) {
-                                    isTamperReportedForSettings = false
-                                } else if (!isTamperReportedForSettings) {
-                                    isTamperReportedForSettings = true
-                                    AppLogger.w(TAG, "Tamper detected: Settings opened during active lock!")
-                                }
-                            } else {
+                        // If user is inside PartLock itself or an emergency dialer, exempt and hide overlay
+                        if (EmergencyHelper.isEmergencyDialerOrPartLock(this@FocusEnforcementService, foregroundPkg)) {
+                            overlayManager.hide()
+                            delay(250)
+                            continue
+                        }
+
+                        // Tamper Detection: User attempting to force-stop or uninstall in settings
+                        if (foregroundPkg == "com.android.settings") {
+                            if (VpnHelper.isVpnSettingsLaunchExpected()) {
                                 isTamperReportedForSettings = false
+                            } else if (!isTamperReportedForSettings) {
+                                isTamperReportedForSettings = true
+                                AppLogger.w(TAG, "Tamper detected: Settings opened during active lock!")
                             }
+                        } else {
+                            isTamperReportedForSettings = false
+                        }
 
-                            // 4. Enforce Access Rules
-                            val shouldBlock = activeLockedPrefs.isPackageBlocked(this@FocusEnforcementService, foregroundPkg)
+                        // 4. Enforce Access Rules
+                        val isFull = activeLockedPrefs.isFullLockdown()
+                        val shouldBlock = activeLockedPrefs.isPackageBlocked(this@FocusEnforcementService, foregroundPkg)
 
+                        if (isFull) {
+                            // Full Lockdown: persistent overlay covers screen unless in Emergency Dialer / PartLock
+                            enforceBlock(foregroundPkg.ifEmpty { "device" }, activeLockedPrefs, isFullLockdown = true)
+                        } else {
+                            // Apps Lockdown:
                             if (shouldBlock) {
-                                enforceBlock(foregroundPkg, activeLockedPrefs)
+                                enforceBlock(foregroundPkg, activeLockedPrefs, isFullLockdown = false)
                             } else {
-                                overlayManager.hide()
+                                // If user navigated to an explicitly allowed app, hide overlay immediately
+                                if (activeLockedPrefs.allowedPackages.contains(foregroundPkg)) {
+                                    overlayManager.hide()
+                                }
                             }
                         }
                     } else {
@@ -251,25 +262,26 @@ class FocusEnforcementService : Service() {
         }
     }
 
-    private fun enforceBlock(blockedPackage: String, prefs: SubPreferences) {
+    private fun enforceBlock(blockedPackage: String, prefs: SubPreferences, isFullLockdown: Boolean) {
         val remainingMillis = (prefs.expiresAt - System.currentTimeMillis()).coerceAtLeast(0L)
 
-        // 1. Kick the restricted app immediately to Home Screen
-        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_HOME)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        // 1. Kick restricted app to background only for Apps Lockdown
+        if (!isFullLockdown) {
+            val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+            }
+            try {
+                startActivity(homeIntent)
+            } catch (_: Exception) {}
+
+            try {
+                val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                am.killBackgroundProcesses(blockedPackage)
+            } catch (_: Exception) {}
         }
-        try {
-            startActivity(homeIntent)
-        } catch (_: Exception) {}
 
-        // 2. Kill background processes of the restricted app
-        try {
-            val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-            am.killBackgroundProcesses(blockedPackage)
-        } catch (_: Exception) {}
-
-        // 3. Pin continuous floating overlay over screen
+        // 2. Pin continuous floating overlay over screen
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
             overlayManager.show(blockedPackage, remainingMillis, prefs.expiresAt, prefs.lockdownMode)
         } else {
@@ -310,7 +322,7 @@ class FocusEnforcementService : Service() {
 
     private fun getForegroundPackageName(): String {
         val now = System.currentTimeMillis()
-        val beginTime = now - 15 * 60 * 1000
+        val beginTime = now - 30 * 1000
         val events = usageStatsManager.queryEvents(beginTime, now)
 
         val event = UsageEvents.Event()

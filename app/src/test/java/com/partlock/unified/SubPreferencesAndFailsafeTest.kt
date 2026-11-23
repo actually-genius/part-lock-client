@@ -158,6 +158,13 @@ class SubPreferencesAndFailsafeTest {
     }
 
     @Test
+    fun testSubSetLockedWithZeroExpiryDefaultsToFuture() {
+        subPrefs.setLocked(0L, "nonce_zero_test", SubPreferences.LOCKDOWN_MODE_APPS)
+        assertTrue("Lock with 0 expiry must default to active future expiry", subPrefs.isLocked)
+        assertTrue(subPrefs.expiresAt > System.currentTimeMillis())
+    }
+
+    @Test
     fun testCryptoHelperRoundtrip() {
         val plaintext = """[{"packageName":"com.partlock.test","label":"PartLock"}]"""
         val authToken = "secret_controller_token_12345"

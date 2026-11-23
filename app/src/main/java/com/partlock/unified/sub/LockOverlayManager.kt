@@ -33,7 +33,9 @@ class LockOverlayManager(private val context: Context) {
     private var timerTextView: TextView? = null
     private var blockedPkgTextView: TextView? = null
     private var expiryTextView: TextView? = null
+    private var homeBtn: Button? = null
     private var isAdded = false
+    private var isFullLockdownActive = false
 
     fun isShowing(): Boolean = isAdded
 
@@ -82,6 +84,8 @@ class LockOverlayManager(private val context: Context) {
     ) {
         mainHandler.post {
             val isFull = lockdownMode.contains("FULL", ignoreCase = true)
+            isFullLockdownActive = isFull
+
             modeTextView?.text = if (isFull) "MODE: FULL LOCKDOWN" else "MODE: APPS LOCKDOWN"
             modeTextView?.setTextColor(Color.parseColor(if (isFull) "#F43F5E" else "#38BDF8"))
             (modeTextView?.background as? GradientDrawable)?.apply {
@@ -89,13 +93,19 @@ class LockOverlayManager(private val context: Context) {
                 setStroke(dp(1), Color.parseColor(if (isFull) "#60F43F5E" else "#4038BDF8"))
             }
 
+            homeBtn?.visibility = if (isFull) View.GONE else View.VISIBLE
+
             val h = (remainingMillis / (1000 * 60 * 60)).coerceAtLeast(0)
             val m = ((remainingMillis / (1000 * 60)) % 60).coerceAtLeast(0)
             val s = ((remainingMillis / 1000) % 60).coerceAtLeast(0)
             timerTextView?.text = String.format("%02d:%02d:%02d", h, m, s)
 
-            val cleanName = blockedPackage.substringAfterLast('.').replaceFirstChar { it.uppercase() }
-            blockedPkgTextView?.text = "🚫 $cleanName is restricted during study focus"
+            if (isFull) {
+                blockedPkgTextView?.text = "🚫 Device is completely locked for study focus"
+            } else {
+                val cleanName = blockedPackage.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+                blockedPkgTextView?.text = "🚫 $cleanName is restricted during study focus"
+            }
 
             if (expiresAt > 0L) {
                 val sdf = SimpleDateFormat("EEE, MMM d @ h:mm a", Locale.getDefault())
@@ -126,12 +136,18 @@ class LockOverlayManager(private val context: Context) {
             isFocusableInTouchMode = true
             setOnKeyListener { _, keyCode, _ ->
                 if (keyCode == KeyEvent.KEYCODE_BACK) {
-                    val home = Intent(Intent.ACTION_MAIN).apply {
-                        addCategory(Intent.CATEGORY_HOME)
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    if (isFullLockdownActive) {
+                        // Back button blocked during Full Lockdown
+                        true
+                    } else {
+                        hide()
+                        val home = Intent(Intent.ACTION_MAIN).apply {
+                            addCategory(Intent.CATEGORY_HOME)
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                        }
+                        context.startActivity(home)
+                        true
                     }
-                    context.startActivity(home)
-                    true
                 } else {
                     false
                 }
@@ -244,7 +260,7 @@ class LockOverlayManager(private val context: Context) {
         }
 
         // Home Button
-        val homeBtn = Button(context).apply {
+        val hBtn = Button(context).apply {
             text = "Return Home"
             setTextColor(Color.WHITE)
             textSize = 13f
@@ -256,7 +272,9 @@ class LockOverlayManager(private val context: Context) {
             layoutParams = LinearLayout.LayoutParams(0, dp(44), 1f).apply {
                 marginEnd = dp(6)
             }
+            visibility = if (isFullLockdownActive) View.GONE else View.VISIBLE
             setOnClickListener {
+                hide()
                 val homeIntent = Intent(Intent.ACTION_MAIN).apply {
                     addCategory(Intent.CATEGORY_HOME)
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK
@@ -264,7 +282,8 @@ class LockOverlayManager(private val context: Context) {
                 context.startActivity(homeIntent)
             }
         }
-        btnRow.addView(homeBtn)
+        homeBtn = hBtn
+        btnRow.addView(hBtn)
 
         // Emergency Call Button
         val emgBtn = Button(context).apply {

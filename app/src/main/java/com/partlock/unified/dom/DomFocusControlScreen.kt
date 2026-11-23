@@ -75,8 +75,11 @@ fun DomFocusControlScreen(
                 authToken = profile.authToken!!
             )
             isLoading = false
-            res.onSuccess {
-                deviceDetail = it
+            res.onSuccess { detail ->
+                deviceDetail = detail
+                if (detail.isLocked && detail.lockdownMode.isNotBlank()) {
+                    selectedMode = detail.lockdownMode
+                }
             }.onFailure {
                 errorMessage = "Failed to fetch device status: ${it.message}"
             }
@@ -403,8 +406,9 @@ fun DomFocusControlScreen(
 
                     coroutineScope.launch {
                         val durationMs = (selectedDurationHours * 3600 * 1000).toLong()
-                        val allowed = listOf("com.android.phone", "com.google.android.dialer", "com.android.calculator2")
-                        val blocked: List<String> = emptyList()
+                        val allowed = deviceDetail?.allowedPackages?.takeIf { it.isNotEmpty() }
+                            ?: listOf("com.android.phone", "com.google.android.dialer", "com.android.calculator2")
+                        val blocked = deviceDetail?.blockedPackages ?: emptyList()
 
                         val res = DomApiClient.sendLockCommand(
                             serverUrl = profile.serverUrl,
@@ -420,6 +424,17 @@ fun DomFocusControlScreen(
 
                         res.onSuccess {
                             Toast.makeText(context, "Lockdown command successfully dispatched!", Toast.LENGTH_SHORT).show()
+                            val exp = System.currentTimeMillis() + durationMs
+                            deviceDetail = (deviceDetail ?: DomDeviceDetail(
+                                deviceId = profile.pairedDeviceId!!,
+                                deviceName = profile.pairedDeviceName ?: "Sub Device",
+                                allowedPackages = allowed,
+                                blockedPackages = blocked
+                            )).copy(
+                                isLocked = true,
+                                lockExpiresAt = exp,
+                                lockdownMode = selectedMode
+                            )
                             refreshStatus()
                         }.onFailure {
                             errorMessage = "Lock command failed: ${it.message}"
@@ -463,6 +478,10 @@ fun DomFocusControlScreen(
                             isActionLoading = false
                             res.onSuccess {
                                 Toast.makeText(context, "Device successfully unlocked!", Toast.LENGTH_SHORT).show()
+                                deviceDetail = deviceDetail?.copy(
+                                    isLocked = false,
+                                    lockExpiresAt = null
+                                )
                                 refreshStatus()
                             }.onFailure {
                                 errorMessage = "Unlock failed: ${it.message}"
