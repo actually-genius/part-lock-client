@@ -1,6 +1,7 @@
 package com.partlock.unified.ui.settings
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -104,7 +105,18 @@ fun UnifiedSettingsScreen(
     // Lockdown state
     var lockdownMode by remember { mutableStateOf(profile.lockdownMode) }
     var disableVpnOnLockdown by remember { mutableStateOf(profile.disableVpnOnLockdown) }
-    val isDeviceLocked = subPrefs.isLocked
+    var isDeviceLocked by remember(profile.id) { mutableStateOf(subPrefs.isLocked) }
+
+    DisposableEffect(subPrefs) {
+        isDeviceLocked = subPrefs.isLocked
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            isDeviceLocked = subPrefs.isLocked
+        }
+        subPrefs.registerChangeListener(listener)
+        onDispose {
+            subPrefs.unregisterChangeListener(listener)
+        }
+    }
 
     // Network & VPN state
     var serverInput by remember { mutableStateOf(profile.serverUrl) }

@@ -843,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "partlock"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "futures-util",
  "jni",
@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "partlock-common"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -879,7 +879,7 @@ dependencies = [
 
 [[package]]
 name = "partlock-dom"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "futures-util",
  "partlock-common",
@@ -896,7 +896,7 @@ dependencies = [
 
 [[package]]
 name = "partlock-sub"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "futures-util",
  "partlock-common",

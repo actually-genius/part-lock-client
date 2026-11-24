@@ -133,7 +133,7 @@ object DomApiClient {
                     deviceId = deviceId,
                     authToken = authToken
                 )
-                if (respJson.isNotBlank() && (!respJson.startsWith("{") || !respJson.contains("\"error\""))) {
+                if (respJson.isNotBlank() && respJson.startsWith("{") && !respJson.contains("\"error\"")) {
                     jsonStr = respJson
                 }
             } catch (e: Throwable) {
@@ -253,7 +253,7 @@ object DomApiClient {
                     deviceId = deviceId,
                     authToken = authToken
                 )
-                if (respJson.isNotBlank() && (!respJson.startsWith("{") || !respJson.contains("\"error\""))) {
+                if (respJson.isNotBlank() && (respJson.startsWith("[") || (respJson.startsWith("{") && !respJson.contains("\"error\"")))) {
                     appsJson = respJson
                 }
             } catch (e: Throwable) {
@@ -456,21 +456,62 @@ object DomApiClient {
         authToken: String,
         controllerPrivKey: String
     ): Result<Boolean> = withContext(Dispatchers.IO) {
-        try {
-            val respJson = NativeUnifiedBridge.nativeDomUnlockDevice(
-                serverUrl = serverUrl.trimEnd('/'),
-                deviceId = deviceId,
-                authToken = authToken,
-                controllerPrivKey = controllerPrivKey
-            )
+        val cleanServer = if (!serverUrl.startsWith("http://") && !serverUrl.startsWith("https://")) {
+            "http://${serverUrl.trim().trimEnd('/')}"
+        } else {
+            serverUrl.trim().trimEnd('/')
+        }
 
-            val json = JSONObject(respJson)
-            if (json.has("error")) {
-                return@withContext Result.failure(Exception(json.getString("error")))
+        // 1. Attempt Native Rust unlock
+        if (NativeLoader.isNativeLoaded && authToken.isNotBlank()) {
+            try {
+                val respJson = NativeUnifiedBridge.nativeDomUnlockDevice(
+                    serverUrl = cleanServer,
+                    deviceId = deviceId,
+                    authToken = authToken,
+                    controllerPrivKey = controllerPrivKey
+                )
+
+                if (respJson.isNotBlank() && respJson.startsWith("{") && !respJson.contains("\"error\"")) {
+                    val json = JSONObject(respJson)
+                    val success = json.optBoolean("success", true)
+                    return@withContext Result.success(success)
+                }
+            } catch (e: Throwable) {
+                AppLogger.w(TAG, "Native unlock failed: ${e.message}, attempting HTTP fallback...")
+            }
+        }
+
+        // 2. Direct HTTP POST fallback
+        try {
+            val endpoint = "$cleanServer/api/devices/$deviceId/unlock"
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 8000
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Authorization", "Bearer $authToken")
             }
 
-            val success = json.optBoolean("success", true)
-            Result.success(success)
+            val bodyJson = JSONObject().apply {
+                put("action", "COMMAND_UNLOCK")
+            }
+
+            conn.outputStream.use { it.write(bodyJson.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val resp = if (code in 200..299) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+            }
+            conn.disconnect()
+
+            if (code in 200..299) {
+                Result.success(true)
+            } else {
+                Result.failure(Exception("HTTP $code: $resp"))
+            }
         } catch (e: Exception) {
             AppLogger.e(TAG, "Failed to send unlock command to $deviceId", e)
             Result.failure(e)
@@ -488,26 +529,68 @@ object DomApiClient {
         allowedPackages: List<String>,
         blockedPackages: List<String>
     ): Result<Boolean> = withContext(Dispatchers.IO) {
+        val cleanServer = if (!serverUrl.startsWith("http://") && !serverUrl.startsWith("https://")) {
+            "http://${serverUrl.trim().trimEnd('/')}"
+        } else {
+            serverUrl.trim().trimEnd('/')
+        }
+
+        // 1. Attempt Native Rust update policy
+        if (NativeLoader.isNativeLoaded && authToken.isNotBlank()) {
+            try {
+                val allowedJson = JSONArray(allowedPackages).toString()
+                val blockedJson = JSONArray(blockedPackages).toString()
+
+                val respJson = NativeUnifiedBridge.nativeDomUpdatePolicy(
+                    serverUrl = cleanServer,
+                    deviceId = deviceId,
+                    authToken = authToken,
+                    controllerPrivKey = controllerPrivKey,
+                    allowedPackagesJson = allowedJson,
+                    blockedPackagesJson = blockedJson
+                )
+
+                if (respJson.isNotBlank() && respJson.startsWith("{") && !respJson.contains("\"error\"")) {
+                    val json = JSONObject(respJson)
+                    val success = json.optBoolean("success", true)
+                    return@withContext Result.success(success)
+                }
+            } catch (e: Throwable) {
+                AppLogger.w(TAG, "Native updatePolicy failed: ${e.message}, attempting HTTP fallback...")
+            }
+        }
+
+        // 2. Direct HTTP POST fallback
         try {
-            val allowedJson = JSONArray(allowedPackages).toString()
-            val blockedJson = JSONArray(blockedPackages).toString()
-
-            val respJson = NativeUnifiedBridge.nativeDomUpdatePolicy(
-                serverUrl = serverUrl.trimEnd('/'),
-                deviceId = deviceId,
-                authToken = authToken,
-                controllerPrivKey = controllerPrivKey,
-                allowedPackagesJson = allowedJson,
-                blockedPackagesJson = blockedJson
-            )
-
-            val json = JSONObject(respJson)
-            if (json.has("error")) {
-                return@withContext Result.failure(Exception(json.getString("error")))
+            val endpoint = "$cleanServer/api/devices/$deviceId/policy"
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 8000
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Authorization", "Bearer $authToken")
             }
 
-            val success = json.optBoolean("success", true)
-            Result.success(success)
+            val bodyJson = JSONObject().apply {
+                put("allowedPackages", JSONArray(allowedPackages))
+                put("blockedPackages", JSONArray(blockedPackages))
+            }
+
+            conn.outputStream.use { it.write(bodyJson.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val resp = if (code in 200..299) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+            }
+            conn.disconnect()
+
+            if (code in 200..299) {
+                Result.success(true)
+            } else {
+                Result.failure(Exception("HTTP $code: $resp"))
+            }
         } catch (e: Exception) {
             AppLogger.e(TAG, "Failed to update policy on $deviceId", e)
             Result.failure(e)

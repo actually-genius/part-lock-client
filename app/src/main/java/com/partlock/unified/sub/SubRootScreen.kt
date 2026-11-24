@@ -3,6 +3,7 @@ package com.partlock.unified.sub
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Build
 import android.os.Process
 import android.provider.Settings
@@ -20,9 +21,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.partlock.unified.bridge.NativeLoader
 import com.partlock.unified.bridge.NativeUnifiedBridge
 import com.partlock.unified.profile.Profile
@@ -59,6 +63,14 @@ fun SubRootScreen(
 
     var permissions by remember { mutableStateOf(Triple(false, false, false)) }
     var miuiPopupAllowed by remember { mutableStateOf(true) }
+    var isLocked by remember(profile.id) { mutableStateOf(subPrefs.isLocked) }
+    var lockdownMode by remember(profile.id) { mutableStateOf(subPrefs.lockdownMode) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    fun refreshLockState() {
+        isLocked = subPrefs.isLocked
+        lockdownMode = subPrefs.lockdownMode
+    }
 
     fun updatePermissions() {
         val overlay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -87,10 +99,53 @@ fun SubRootScreen(
         miuiPopupAllowed = XiaomiHelper.isMIUIBackgroundPopupAllowed(context)
     }
 
-    LaunchedEffect(Unit) {
+    DisposableEffect(subPrefs) {
+        refreshLockState()
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            refreshLockState()
+        }
+        subPrefs.registerChangeListener(listener)
+        onDispose {
+            subPrefs.unregisterChangeListener(listener)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, profile.id, profile.isPaired) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                updatePermissions()
+                refreshLockState()
+                if (profile.isPaired) {
+                    FocusEnforcementService.start(context)
+                    SubApiClient.getInstance(context).syncDeviceState(profile) {
+                        refreshLockState()
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(profile.id, profile.isPaired) {
         updatePermissions()
+        refreshLockState()
         if (profile.isPaired) {
+            val subApiClient = SubApiClient.getInstance(context)
             FocusEnforcementService.start(context)
+            subApiClient.connectWebSocket(profile)
+            var tick = 0
+            while (true) {
+                if (tick % 5 == 0) {
+                    subApiClient.syncDeviceState(profile) {
+                        refreshLockState()
+                    }
+                } else {
+                    refreshLockState()
+                }
+                tick++
+                delay(1000)
+            }
         }
     }
 
@@ -142,7 +197,7 @@ fun SubRootScreen(
             confirmButton = {
                 GlassButton(
                     onClick = {
-                        if (subPrefs.isLocked) {
+                        if (isLocked || subPrefs.isLocked) {
                             Toast.makeText(context, "Cannot unpair device while lockdown is active!", Toast.LENGTH_SHORT).show()
                             showDisconnectDialog = false
                             return@GlassButton
@@ -177,7 +232,7 @@ fun SubRootScreen(
                             }
                         }
                     },
-                    enabled = !isDisconnecting && !subPrefs.isLocked,
+                    enabled = !isDisconnecting && !isLocked,
                     variant = GlassButtonVariant.Danger
                 ) {
                     Text(if (isDisconnecting) "Disconnecting..." else "Disconnect")
@@ -543,14 +598,14 @@ fun SubRootScreen(
                     modifier = Modifier
                         .size(12.dp)
                         .background(
-                            if (subPrefs.isLocked) colors.error else colors.success,
+                            if (isLocked) colors.error else colors.success,
                             shape = RoundedCornerShape(6.dp)
                         )
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (subPrefs.isLocked) "FOCUS LOCK ACTIVE" else "IDLE / UNLOCKED",
-                    color = if (subPrefs.isLocked) colors.error else colors.success,
+                    text = if (isLocked) "FOCUS LOCK ACTIVE" else "IDLE / UNLOCKED",
+                    color = if (isLocked) colors.error else colors.success,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -558,7 +613,11 @@ fun SubRootScreen(
             Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = "3-Day Local Fail-Safe: Active",
+                text = if (isLocked) {
+                    "Mode: ${if (lockdownMode == SubPreferences.LOCKDOWN_MODE_FULL) "Full Device Lockdown" else "Selected Apps Lockdown"}"
+                } else {
+                    "3-Day Local Fail-Safe: Active"
+                },
                 color = colors.textMuted,
                 fontSize = 13.sp
             )

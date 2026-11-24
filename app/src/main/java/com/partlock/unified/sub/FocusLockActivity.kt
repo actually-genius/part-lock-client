@@ -66,11 +66,15 @@ class FocusLockActivity : ComponentActivity() {
         // Block hardware Back button while lock overlay is active
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-                    addCategory(Intent.CATEGORY_HOME)
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                if (prefs.isFullLockdown()) {
+                    // Back button completely blocked during Full Lockdown
+                } else {
+                    val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                        addCategory(Intent.CATEGORY_HOME)
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    }
+                    startActivity(homeIntent)
                 }
-                startActivity(homeIntent)
             }
         })
 
@@ -259,8 +263,9 @@ fun FocusLockScreen(
                 }
             }
 
-            // Allowed Apps Quick Access
-            val allowedApps = prefs.allowedPackages.toList()
+            // Allowed Apps Quick Access (Only in Apps Lockdown mode)
+            val isFull = prefs.isFullLockdown()
+            val allowedApps = if (isFull) emptyList() else prefs.allowedPackages.toList()
             if (allowedApps.isNotEmpty()) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -297,12 +302,16 @@ fun FocusLockScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                GlassButton(
-                    onClick = onHomeClicked,
-                    variant = GlassButtonVariant.Secondary,
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("Return Home")
+                if (!isFull) {
+                    GlassButton(
+                        onClick = onHomeClicked,
+                        variant = GlassButtonVariant.Secondary,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Return Home")
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
                 }
 
                 GlassButton(

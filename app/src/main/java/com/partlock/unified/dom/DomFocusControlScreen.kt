@@ -2,7 +2,9 @@ package com.partlock.unified.dom
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -56,9 +58,17 @@ fun DomFocusControlScreen(
         onBack()
     }
 
-    // Duration selection (in hours)
-    val durationOptions = listOf(0.25f, 0.5f, 1f, 2f, 4f, 8f, 24f, 72f)
-    var selectedDurationHours by remember { mutableFloatStateOf(1f) }
+    // Duration selection (stored in total minutes for exact preset + custom control)
+    var selectedPresetMinutes by remember { mutableIntStateOf(60) }
+    var isCustomDuration by remember { mutableStateOf(false) }
+    var customHours by remember { mutableIntStateOf(1) }
+    var customMinutes by remember { mutableIntStateOf(0) }
+
+    val effectiveDurationMinutes = if (isCustomDuration) {
+        (customHours * 60 + customMinutes).coerceAtMost(72 * 60)
+    } else {
+        selectedPresetMinutes
+    }
 
     // Mode selection
     var selectedMode by remember { mutableStateOf(profile.lockdownMode) }
@@ -76,7 +86,18 @@ fun DomFocusControlScreen(
             )
             isLoading = false
             res.onSuccess { detail ->
-                deviceDetail = detail
+                val currentExp = deviceDetail?.lockExpiresAt ?: 0L
+                val isOptimisticallyLocked = deviceDetail?.isLocked == true && currentExp > System.currentTimeMillis()
+                if (isOptimisticallyLocked && !detail.isLocked) {
+                    // Retain optimistic lock state if server response hasn't updated yet
+                    deviceDetail = detail.copy(
+                        isLocked = true,
+                        lockExpiresAt = currentExp,
+                        lockdownMode = deviceDetail?.lockdownMode ?: detail.lockdownMode
+                    )
+                } else {
+                    deviceDetail = detail
+                }
                 if (detail.isLocked && detail.lockdownMode.isNotBlank()) {
                     selectedMode = detail.lockdownMode
                 }
@@ -299,13 +320,22 @@ fun DomFocusControlScreen(
         )
         Spacer(modifier = Modifier.height(8.dp))
 
+        val displayHours = effectiveDurationMinutes / 60
+        val displayMins = effectiveDurationMinutes % 60
+        val durationSummary = when {
+            effectiveDurationMinutes <= 0 -> "0m (min 1m)"
+            displayHours == 0 -> "${displayMins}m"
+            displayMins == 0 -> "${displayHours}h"
+            else -> "${displayHours}h ${displayMins}m"
+        }
+
         GlassCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
-                    text = "Selected: ${if (selectedDurationHours < 1f) "${(selectedDurationHours * 60).toInt()} mins" else "${selectedDurationHours.toInt()} hours"}",
+                    text = "Selected: $durationSummary",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = colors.primary
+                    color = if (effectiveDurationMinutes <= 0) colors.danger else colors.primary
                 )
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -314,8 +344,8 @@ fun DomFocusControlScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(0.25f to "15m", 0.5f to "30m", 1f to "1h", 2f to "2h").forEach { (h, label) ->
-                        val isSelected = selectedDurationHours == h
+                    listOf(15 to "15m", 30 to "30m", 60 to "1h", 120 to "2h").forEach { (mins, label) ->
+                        val isSelected = !isCustomDuration && selectedPresetMinutes == mins
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -324,7 +354,12 @@ fun DomFocusControlScreen(
                                     if (isSelected) colors.primary.copy(alpha = 0.3f)
                                     else colors.surfaceGlassLight.copy(alpha = 0.4f)
                                 )
-                                .clickable { selectedDurationHours = h }
+                                .clickable {
+                                    isCustomDuration = false
+                                    selectedPresetMinutes = mins
+                                    customHours = mins / 60
+                                    customMinutes = mins % 60
+                                }
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -345,8 +380,8 @@ fun DomFocusControlScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(4f to "4h", 8f to "8h", 24f to "24h", 72f to "72h").forEach { (h, label) ->
-                        val isSelected = selectedDurationHours == h
+                    listOf(240 to "4h", 480 to "8h", 1440 to "24h", 4320 to "72h").forEach { (mins, label) ->
+                        val isSelected = !isCustomDuration && selectedPresetMinutes == mins
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -355,7 +390,12 @@ fun DomFocusControlScreen(
                                     if (isSelected) colors.primary.copy(alpha = 0.3f)
                                     else colors.surfaceGlassLight.copy(alpha = 0.4f)
                                 )
-                                .clickable { selectedDurationHours = h }
+                                .clickable {
+                                    isCustomDuration = false
+                                    selectedPresetMinutes = mins
+                                    customHours = mins / 60
+                                    customMinutes = mins % 60
+                                }
                                 .padding(vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -364,6 +404,113 @@ fun DomFocusControlScreen(
                                 fontSize = 12.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                 color = if (isSelected) colors.primary else colors.textPrimary
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Custom Duration Toggle Button
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isCustomDuration) colors.primary.copy(alpha = 0.3f)
+                            else colors.surfaceGlassLight.copy(alpha = 0.4f)
+                        )
+                        .then(
+                            if (isCustomDuration) {
+                                Modifier.border(1.dp, colors.primary.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .clickable {
+                            if (!isCustomDuration) {
+                                customHours = selectedPresetMinutes / 60
+                                customMinutes = selectedPresetMinutes % 60
+                                isCustomDuration = true
+                            }
+                        }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = null,
+                            tint = if (isCustomDuration) colors.primary else colors.textPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Custom",
+                            fontSize = 12.sp,
+                            fontWeight = if (isCustomDuration) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isCustomDuration) colors.primary else colors.textPrimary
+                        )
+                    }
+                }
+
+                // Dual Rolling Counters (Hours : Minutes)
+                AnimatedVisibility(visible = isCustomDuration) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        GlassDivider()
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "Scroll up or down to set custom duration",
+                            fontSize = 11.sp,
+                            color = colors.textMuted
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RollingCounterWheel(
+                                value = customHours,
+                                onValueChange = { newHours ->
+                                    customHours = newHours
+                                    if (newHours >= 72) {
+                                        customMinutes = 0
+                                    }
+                                },
+                                minValue = 0,
+                                maxValue = 72,
+                                digits = 2,
+                                label = "HOURS"
+                            )
+
+                            Text(
+                                text = ":",
+                                fontSize = 28.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textMuted,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 0.dp)
+                                    .offset(y = (-10).dp)
+                            )
+
+                            val maxMinsForHour = if (customHours >= 72) 0 else 59
+                            RollingCounterWheel(
+                                value = customMinutes.coerceAtMost(maxMinsForHour),
+                                onValueChange = { newMins ->
+                                    customMinutes = newMins
+                                },
+                                minValue = 0,
+                                maxValue = maxMinsForHour,
+                                digits = 2,
+                                label = "MINUTES"
                             )
                         }
                     }
@@ -386,7 +533,7 @@ fun DomFocusControlScreen(
         // Action Buttons
         if (isLocked) {
             GlassButton(
-                text = if (isActionLoading) "Transmitting Unlock..." else "Emergency Remote Unlock",
+                text = if (isActionLoading) "Transmitting Unlock..." else "Unlock Sub Device Now",
                 onClick = { showUnlockConfirmDialog = true },
                 enabled = !isActionLoading,
                 variant = GlassButtonVariant.Primary,
@@ -400,12 +547,16 @@ fun DomFocusControlScreen(
                         Toast.makeText(context, "Dom credentials missing. Re-pair device.", Toast.LENGTH_SHORT).show()
                         return@GlassButton
                     }
+                    if (effectiveDurationMinutes < 1) {
+                        Toast.makeText(context, "Select at least 1 minute for lockdown.", Toast.LENGTH_SHORT).show()
+                        return@GlassButton
+                    }
 
                     isActionLoading = true
                     errorMessage = null
 
                     coroutineScope.launch {
-                        val durationMs = (selectedDurationHours * 3600 * 1000).toLong()
+                        val durationMs = effectiveDurationMinutes * 60_000L
                         val allowed = deviceDetail?.allowedPackages?.takeIf { it.isNotEmpty() }
                             ?: listOf("com.android.phone", "com.google.android.dialer", "com.android.calculator2")
                         val blocked = deviceDetail?.blockedPackages ?: emptyList()
@@ -435,13 +586,16 @@ fun DomFocusControlScreen(
                                 lockExpiresAt = exp,
                                 lockdownMode = selectedMode
                             )
-                            refreshStatus()
+                            coroutineScope.launch {
+                                delay(1200)
+                                refreshStatus()
+                            }
                         }.onFailure {
                             errorMessage = "Lock command failed: ${it.message}"
                         }
                     }
                 },
-                enabled = !isActionLoading,
+                enabled = !isActionLoading && effectiveDurationMinutes >= 1,
                 variant = GlassButtonVariant.Danger,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -482,7 +636,10 @@ fun DomFocusControlScreen(
                                     isLocked = false,
                                     lockExpiresAt = null
                                 )
-                                refreshStatus()
+                                coroutineScope.launch {
+                                    delay(1200)
+                                    refreshStatus()
+                                }
                             }.onFailure {
                                 errorMessage = "Unlock failed: ${it.message}"
                             }

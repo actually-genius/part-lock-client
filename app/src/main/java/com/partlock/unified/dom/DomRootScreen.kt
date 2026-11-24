@@ -86,8 +86,8 @@ fun DomRootScreen(
         }
     }
 
-    LaunchedEffect(profile.id, profile.isPaired) {
-        if (profile.isPaired) {
+    LaunchedEffect(profile.id, profile.isPaired, currentScreen) {
+        if (profile.isPaired && currentScreen == DomSubScreen.DASHBOARD) {
             refreshDeviceStatus()
         }
     }

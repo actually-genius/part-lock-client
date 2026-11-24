@@ -218,13 +218,13 @@ class SubApiClient private constructor(private val context: Context) {
                 val policy = dev.optJSONObject("policy")
                 if (policy != null) {
                     val allowArr = policy.optJSONArray("allowedPackages") ?: policy.optJSONArray("allowed_packages")
-                    if (allowArr != null && allowArr.length() > 0) {
+                    if (allowArr != null) {
                         val set = mutableSetOf<String>()
                         for (i in 0 until allowArr.length()) set.add(allowArr.getString(i))
-                        if (set.isNotEmpty()) subPrefs.allowedPackages = set
+                        subPrefs.allowedPackages = set
                     }
                     val blockArr = policy.optJSONArray("blockedPackages") ?: policy.optJSONArray("blocked_packages")
-                    if (blockArr != null && blockArr.length() > 0) {
+                    if (blockArr != null) {
                         val set = mutableSetOf<String>()
                         for (i in 0 until blockArr.length()) set.add(blockArr.getString(i))
                         subPrefs.blockedPackages = set
@@ -404,15 +404,15 @@ class SubApiClient private constructor(private val context: Context) {
 
                     val allowArr = params?.optJSONArray("allowedPackages")
                         ?: msg.optJSONObject("policy")?.optJSONArray("allowedPackages")
-                    if (allowArr != null && allowArr.length() > 0) {
+                    if (allowArr != null) {
                         val set = mutableSetOf<String>()
                         for (i in 0 until allowArr.length()) set.add(allowArr.getString(i))
-                        if (set.isNotEmpty()) subPrefs.allowedPackages = set
+                        subPrefs.allowedPackages = set
                     }
 
                     val blockArr = params?.optJSONArray("blockedPackages")
                         ?: msg.optJSONObject("policy")?.optJSONArray("blockedPackages")
-                    if (blockArr != null && blockArr.length() > 0) {
+                    if (blockArr != null) {
                         val set = mutableSetOf<String>()
                         for (i in 0 until blockArr.length()) set.add(blockArr.getString(i))
                         subPrefs.blockedPackages = set

@@ -3,9 +3,9 @@ use partlock_common::models::{LockState, Policy};
 use std::sync::{Arc, RwLock};
 
 pub const MAX_LOCK_DURATION_MS: u64 = 3 * 24 * 60 * 60 * 1000; // 72 Hours (3 Days)
-pub const MIN_LOCK_DURATION_MS: u64 = 30 * 60 * 1000; // 30 Minutes
+pub const MIN_LOCK_DURATION_MS: u64 = 60 * 1000; // 1 Minute
 
-/// Clamps a lock duration to the allowed bounds [30 min, 72 hours].
+/// Clamps a lock duration to the allowed bounds [1 min, 72 hours].
 pub fn clamp_lock_duration(duration_ms: u64) -> u64 {
     duration_ms.clamp(MIN_LOCK_DURATION_MS, MAX_LOCK_DURATION_MS)
 }
@@ -53,6 +53,8 @@ impl FailsafeGuard {
             session_nonce: nonce,
             reason: reason.or_else(|| Some("Study Focus Session".to_string())),
             auto_unlocked: Some(false),
+            mode: None,
+            lockdown_mode: None,
         };
 
         Ok(expires_at)
@@ -68,6 +70,8 @@ impl FailsafeGuard {
             session_nonce: None,
             reason: None,
             auto_unlocked: None,
+            mode: None,
+            lockdown_mode: None,
         };
         Ok(())
     }

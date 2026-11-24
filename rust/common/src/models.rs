@@ -56,6 +56,10 @@ pub struct LockState {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_unlocked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lockdown_mode: Option<String>,
 }
 
 impl Default for LockState {
@@ -67,6 +71,8 @@ impl Default for LockState {
             session_nonce: None,
             reason: None,
             auto_unlocked: None,
+            mode: None,
+            lockdown_mode: None,
         }
     }
 }

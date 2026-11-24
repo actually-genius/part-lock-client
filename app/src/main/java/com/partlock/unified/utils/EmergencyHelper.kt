@@ -30,13 +30,10 @@ object EmergencyHelper {
     }
 
     /**
-     * Checks if package is PartLock itself or an emergency/system telephony dialer.
+     * Checks if package is an emergency/system telephony dialer (excluding PartLock).
      */
-    fun isEmergencyDialerOrPartLock(context: Context, packageName: String): Boolean {
+    fun isEmergencyDialer(context: Context, packageName: String): Boolean {
         if (packageName.isEmpty()) return false
-
-        // Always exempt PartLock itself
-        if (packageName == context.packageName) return true
 
         // Known telephony, dialer & emergency packages across Android brands
         val knownDialers = setOf(
@@ -64,6 +61,18 @@ object EmergencyHelper {
         } catch (_: Exception) {}
 
         return false
+    }
+
+    /**
+     * Checks if package is PartLock itself or an emergency/system telephony dialer.
+     */
+    fun isEmergencyDialerOrPartLock(context: Context, packageName: String): Boolean {
+        if (packageName.isEmpty()) return false
+
+        // Always exempt PartLock itself
+        if (packageName == context.packageName) return true
+
+        return isEmergencyDialer(context, packageName)
     }
 
     /**

@@ -89,6 +89,24 @@ class FocusEnforcementService : Service() {
             }
         }
 
+        subApiClient.onPolicyUpdated = { profileId ->
+            scope.launch {
+                val subProfiles = profileManager.getAllProfiles().filter { it.role == ProfileRole.SUB }
+                val activeLockedPrefs = subProfiles.map { SubPreferences(this@FocusEnforcementService, it.id) }
+                    .firstOrNull { it.isLocked }
+                if (activeLockedPrefs != null) {
+                    val fg = getForegroundPackageName()
+                    val isFull = activeLockedPrefs.isFullLockdown()
+                    val shouldBlock = activeLockedPrefs.isPackageBlocked(this@FocusEnforcementService, fg)
+                    if (isFull || (fg.isNotEmpty() && shouldBlock)) {
+                        enforceBlock(fg.ifEmpty { "device" }, activeLockedPrefs, isFullLockdown = isFull)
+                    } else {
+                        overlayManager.hide()
+                    }
+                }
+            }
+        }
+
         subApiClient.onPairingConfirmed = { profileId ->
             val profile = profileManager.getAllProfiles().firstOrNull { it.id == profileId }
             if (profile != null) {
@@ -209,9 +227,17 @@ class FocusEnforcementService : Service() {
 
                         // 3. Inspect Foreground App
                         val foregroundPkg = getForegroundPackageName()
+                        val isFull = activeLockedPrefs.isFullLockdown()
 
-                        // If user is inside PartLock itself or an emergency dialer, exempt and hide overlay
-                        if (EmergencyHelper.isEmergencyDialerOrPartLock(this@FocusEnforcementService, foregroundPkg)) {
+                        // Emergency dialer is always exempted
+                        if (EmergencyHelper.isEmergencyDialer(this@FocusEnforcementService, foregroundPkg)) {
+                            overlayManager.hide()
+                            delay(250)
+                            continue
+                        }
+
+                        // In Apps Lockdown, PartLock itself is exempted so user can view status / settings
+                        if (!isFull && foregroundPkg == packageName) {
                             overlayManager.hide()
                             delay(250)
                             continue
@@ -230,7 +256,6 @@ class FocusEnforcementService : Service() {
                         }
 
                         // 4. Enforce Access Rules
-                        val isFull = activeLockedPrefs.isFullLockdown()
                         val shouldBlock = activeLockedPrefs.isPackageBlocked(this@FocusEnforcementService, foregroundPkg)
 
                         if (isFull) {

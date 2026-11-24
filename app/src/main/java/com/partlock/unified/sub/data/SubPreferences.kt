@@ -197,8 +197,13 @@ class SubPreferences(private val prefs: SharedPreferences, val profileId: String
         if (!isLocked) return false
         if (packageName.isEmpty()) return false
 
-        // Emergency & PartLock exemptions always take priority
-        if (EmergencyHelper.isEmergencyDialerOrPartLock(context, packageName)) {
+        // Emergency dialers always take priority
+        if (EmergencyHelper.isEmergencyDialer(context, packageName)) {
+            return false
+        }
+
+        // In apps lockdown, PartLock itself is never blocked
+        if (!isFullLockdown() && packageName == context.packageName) {
             return false
         }
 
@@ -208,7 +213,7 @@ class SubPreferences(private val prefs: SharedPreferences, val profileId: String
         }
 
         return if (isFullLockdown()) {
-            // Full Lockdown blocks all non-allowed packages including Home Launcher
+            // Full Lockdown blocks all non-allowed packages including Home Launcher and PartLock UI
             true
         } else {
             // Apps Lockdown: Home launcher is allowed so user can navigate to allowed apps
@@ -218,5 +223,13 @@ class SubPreferences(private val prefs: SharedPreferences, val profileId: String
             // Blocked packages
             blockedPackages.contains(packageName)
         }
+    }
+
+    fun registerChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun unregisterChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
     }
 }

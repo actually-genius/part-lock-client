@@ -69,6 +69,14 @@ fun DomAppManagerScreen(
         errorMessage = null
 
         coroutineScope.launch {
+            // Fetch current device policy from server so we know the true list of blocked packages
+            val devRes = DomApiClient.fetchDevice(
+                serverUrl = profile.serverUrl,
+                deviceId = profile.pairedDeviceId!!,
+                authToken = profile.authToken!!
+            )
+            val serverBlocked = devRes.getOrNull()?.blockedPackages?.toSet() ?: emptySet()
+
             val res = DomApiClient.fetchAppInventory(
                 serverUrl = profile.serverUrl,
                 deviceId = profile.pairedDeviceId!!,
@@ -77,10 +85,9 @@ fun DomAppManagerScreen(
 
             isLoading = false
             res.onSuccess { appList ->
-                apps = appList
-                val blocked = appList.filter { it.isBlocked }.map { it.packageName }.toSet()
-                initialBlockedPackages = blocked
-                currentBlockedPackages = blocked
+                initialBlockedPackages = serverBlocked
+                currentBlockedPackages = serverBlocked
+                apps = appList.map { it.copy(isBlocked = serverBlocked.contains(it.packageName)) }
 
                 // Trigger icon pre-fetch if enabled
                 if (profile.displayAppIcons) {
@@ -303,6 +310,9 @@ fun DomAppManagerScreen(
                                         } else {
                                             currentBlockedPackages + app.packageName
                                         }
+                                        apps = apps.map {
+                                            if (it.packageName == app.packageName) it.copy(isBlocked = !isBlocked) else it
+                                        }
                                     },
                                     variant = if (isBlocked) GlassButtonVariant.Danger else GlassButtonVariant.Secondary
                                 )
@@ -366,6 +376,7 @@ fun DomAppManagerScreen(
                                 isSaving = false
                                 res.onSuccess {
                                     initialBlockedPackages = currentBlockedPackages
+                                    apps = apps.map { it.copy(isBlocked = currentBlockedPackages.contains(it.packageName)) }
                                     Toast.makeText(context, "App restriction policy updated on Sub!", Toast.LENGTH_SHORT).show()
                                 }.onFailure { err ->
                                     Toast.makeText(context, "Policy update failed: ${err.message}", Toast.LENGTH_LONG).show()
