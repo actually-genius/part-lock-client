@@ -190,8 +190,8 @@ class SubPreferences(private val prefs: SharedPreferences, val profileId: String
     }
 
     /**
-     * Checks if a package should be blocked based on whitelist priority,
-     * emergency dialer status, and current lockdown mode.
+     * Checks if a package should be blocked based on emergency dialer status,
+     * lockdown mode, and blacklist/whitelist rules.
      */
     fun isPackageBlocked(context: Context, packageName: String): Boolean {
         if (!isLocked) return false
@@ -202,27 +202,20 @@ class SubPreferences(private val prefs: SharedPreferences, val profileId: String
             return false
         }
 
-        // In apps lockdown, PartLock itself is never blocked
-        if (!isFullLockdown() && packageName == context.packageName) {
-            return false
-        }
-
-        // Whitelist priority: allowed packages are never blocked
-        if (allowedPackages.contains(packageName)) {
-            return false
-        }
-
-        return if (isFullLockdown()) {
-            // Full Lockdown blocks all non-allowed packages including Home Launcher and PartLock UI
-            true
-        } else {
-            // Apps Lockdown: Home launcher is allowed so user can navigate to allowed apps
+        // In apps lockdown, PartLock itself and Home launcher are never blocked
+        if (!isFullLockdown()) {
+            if (packageName == context.packageName) {
+                return false
+            }
             if (EmergencyHelper.isHomeLauncher(context, packageName)) {
                 return false
             }
-            // Blocked packages
-            blockedPackages.contains(packageName)
+            // Explicit blacklist takes precedence in Apps Lockdown even if stale defaults exist in allowedPackages
+            return blockedPackages.contains(packageName)
         }
+
+        // Full Lockdown: whitelist only (blocks all non-allowed packages including Home Launcher and PartLock UI)
+        return !allowedPackages.contains(packageName)
     }
 
     fun registerChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {

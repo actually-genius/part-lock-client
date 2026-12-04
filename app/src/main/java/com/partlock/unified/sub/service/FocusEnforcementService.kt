@@ -9,9 +9,11 @@ import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.partlock.unified.UnifiedApp
+import com.partlock.unified.onboarding.PermissionChecker
 import com.partlock.unified.profile.ProfileManager
 import com.partlock.unified.profile.ProfileRole
 import com.partlock.unified.sub.FocusLockActivity
@@ -31,10 +33,15 @@ class FocusEnforcementService : Service() {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private lateinit var profileManager: ProfileManager
     private lateinit var usageStatsManager: UsageStatsManager
+    private lateinit var powerManager: PowerManager
+    private lateinit var keyguardManager: KeyguardManager
+    private lateinit var permissionChecker: PermissionChecker
     private lateinit var overlayManager: LockOverlayManager
 
-    private var cachedForegroundPackage: String = ""
+    private val foregroundTracker = ForegroundAppTracker()
+    private val appsLockdownController = AppsLockdownController()
     private var isTamperReportedForOverlay = false
+    private var isTamperReportedForUsageAccess = false
     private var isTamperReportedForSettings = false
     private var isXiaomiNotificationShown = false
 
@@ -61,48 +68,52 @@ class FocusEnforcementService : Service() {
 
     private lateinit var subApiClient: SubApiClient
     private var syncTickCounter = 0
+    private var lastShownBlockedPackage: String = ""
+    private var lastShownManualHomeHint: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
         profileManager = (application as UnifiedApp).profileManager
         usageStatsManager = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        overlayManager = LockOverlayManager(this)
+        powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        permissionChecker = PermissionChecker(this)
+        overlayManager = LockOverlayManager(this).apply {
+            onReturnHomeRequested = { handleOverlayReturnHome() }
+        }
         subApiClient = SubApiClient.getInstance(this)
 
-        subApiClient.onLockStateChanged = { profileId, isLocked ->
+        subApiClient.onLockStateChanged = { _, isLocked ->
             if (!isLocked) {
+                appsLockdownController.reset()
+                lastShownBlockedPackage = ""
+                lastShownManualHomeHint = false
                 overlayManager.hide()
             } else {
                 scope.launch {
-                    val subProfiles = profileManager.getAllProfiles().filter { it.role == ProfileRole.SUB }
-                    val activeLockedPrefs = subProfiles.map { SubPreferences(this@FocusEnforcementService, it.id) }
-                        .firstOrNull { it.isLocked }
+                    val activeLockedPrefs = getActiveLockedPrefs()
                     if (activeLockedPrefs != null) {
-                        val fg = getForegroundPackageName()
-                        val isFull = activeLockedPrefs.isFullLockdown()
-                        val shouldBlock = activeLockedPrefs.isPackageBlocked(this@FocusEnforcementService, fg)
-                        if (isFull || (fg.isNotEmpty() && shouldBlock)) {
-                            enforceBlock(fg.ifEmpty { "device" }, activeLockedPrefs, isFullLockdown = isFull)
-                        }
+                        evaluateAndEnforce(activeLockedPrefs)
                     }
                 }
             }
         }
 
-        subApiClient.onPolicyUpdated = { profileId ->
+        subApiClient.onPolicyUpdated = { _ ->
             scope.launch {
-                val subProfiles = profileManager.getAllProfiles().filter { it.role == ProfileRole.SUB }
-                val activeLockedPrefs = subProfiles.map { SubPreferences(this@FocusEnforcementService, it.id) }
-                    .firstOrNull { it.isLocked }
+                val activeLockedPrefs = getActiveLockedPrefs()
                 if (activeLockedPrefs != null) {
-                    val fg = getForegroundPackageName()
-                    val isFull = activeLockedPrefs.isFullLockdown()
-                    val shouldBlock = activeLockedPrefs.isPackageBlocked(this@FocusEnforcementService, fg)
-                    if (isFull || (fg.isNotEmpty() && shouldBlock)) {
-                        enforceBlock(fg.ifEmpty { "device" }, activeLockedPrefs, isFullLockdown = isFull)
-                    } else {
-                        overlayManager.hide()
+                    if (!activeLockedPrefs.isFullLockdown()) {
+                        val shouldHide = appsLockdownController.shouldHideAfterPolicyUpdate { pkg ->
+                            activeLockedPrefs.isPackageBlocked(this@FocusEnforcementService, pkg)
+                        }
+                        if (shouldHide) {
+                            lastShownBlockedPackage = ""
+                            lastShownManualHomeHint = false
+                            overlayManager.hide()
+                        }
                     }
+                    evaluateAndEnforce(activeLockedPrefs)
                 }
             }
         }
@@ -173,6 +184,17 @@ class FocusEnforcementService : Service() {
         notificationManager.notify(NOTIFICATION_ID_XIAOMI_OPTIMIZATION, notification)
     }
 
+    private fun getActiveLockedPrefs(): SubPreferences? {
+        val subProfiles = profileManager.getAllProfiles().filter { it.role == ProfileRole.SUB && it.isPaired }
+        return subProfiles.map { SubPreferences(this, it.id) }.firstOrNull { it.isLocked }
+    }
+
+    private fun isScreenInteractiveAndUnlocked(): Boolean {
+        val interactive = try { powerManager.isInteractive } catch (_: Exception) { true }
+        val keyguardLocked = try { keyguardManager.isKeyguardLocked } catch (_: Exception) { false }
+        return interactive && !keyguardLocked
+    }
+
     private fun startMonitoringLoop() {
         scope.launch {
             while (isActive) {
@@ -209,11 +231,15 @@ class FocusEnforcementService : Service() {
                             AppLogger.i(TAG, "3-Day Fail-Safe reached! Auto-unlocking device.")
                             activeLockedPrefs.setUnlocked()
                             cancelFailsafeAlarm(activeLockedPrefs.profileId)
+                            appsLockdownController.reset()
+                            lastShownBlockedPackage = ""
+                            lastShownManualHomeHint = false
                             overlayManager.hide()
+                            delay(250)
                             continue
                         }
 
-                        // 2. Tamper Detection: Overlay Permission Revoked
+                        // 2. Tamper Detection: Overlay & Usage Access Permissions
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                             if (!Settings.canDrawOverlays(this@FocusEnforcementService)) {
                                 if (!isTamperReportedForOverlay) {
@@ -225,55 +251,21 @@ class FocusEnforcementService : Service() {
                             }
                         }
 
-                        // 3. Inspect Foreground App
-                        val foregroundPkg = getForegroundPackageName()
-                        val isFull = activeLockedPrefs.isFullLockdown()
-
-                        // Emergency dialer is always exempted
-                        if (EmergencyHelper.isEmergencyDialer(this@FocusEnforcementService, foregroundPkg)) {
-                            overlayManager.hide()
-                            delay(250)
-                            continue
-                        }
-
-                        // In Apps Lockdown, PartLock itself is exempted so user can view status / settings
-                        if (!isFull && foregroundPkg == packageName) {
-                            overlayManager.hide()
-                            delay(250)
-                            continue
-                        }
-
-                        // Tamper Detection: User attempting to force-stop or uninstall in settings
-                        if (foregroundPkg == "com.android.settings") {
-                            if (VpnHelper.isVpnSettingsLaunchExpected()) {
-                                isTamperReportedForSettings = false
-                            } else if (!isTamperReportedForSettings) {
-                                isTamperReportedForSettings = true
-                                AppLogger.w(TAG, "Tamper detected: Settings opened during active lock!")
+                        if (!activeLockedPrefs.isFullLockdown() && !permissionChecker.isUsageAccessGranted()) {
+                            if (!isTamperReportedForUsageAccess) {
+                                isTamperReportedForUsageAccess = true
+                                AppLogger.w(TAG, "Tamper detected: Usage Access permission revoked during Apps Lockdown!")
                             }
                         } else {
-                            isTamperReportedForSettings = false
+                            isTamperReportedForUsageAccess = false
                         }
 
-                        // 4. Enforce Access Rules
-                        val shouldBlock = activeLockedPrefs.isPackageBlocked(this@FocusEnforcementService, foregroundPkg)
-
-                        if (isFull) {
-                            // Full Lockdown: persistent overlay covers screen unless in Emergency Dialer / PartLock
-                            enforceBlock(foregroundPkg.ifEmpty { "device" }, activeLockedPrefs, isFullLockdown = true)
-                        } else {
-                            // Apps Lockdown:
-                            if (shouldBlock) {
-                                enforceBlock(foregroundPkg, activeLockedPrefs, isFullLockdown = false)
-                            } else {
-                                // If user navigated to an explicitly allowed app, hide overlay immediately
-                                if (activeLockedPrefs.allowedPackages.contains(foregroundPkg)) {
-                                    overlayManager.hide()
-                                }
-                            }
-                        }
+                        evaluateAndEnforce(activeLockedPrefs)
                     } else {
                         // Device is idle/unlocked
+                        appsLockdownController.reset()
+                        lastShownBlockedPackage = ""
+                        lastShownManualHomeHint = false
                         if (overlayManager.isShowing()) {
                             overlayManager.hide()
                         }
@@ -287,29 +279,154 @@ class FocusEnforcementService : Service() {
         }
     }
 
-    private fun enforceBlock(blockedPackage: String, prefs: SubPreferences, isFullLockdown: Boolean) {
-        val remainingMillis = (prefs.expiresAt - System.currentTimeMillis()).coerceAtLeast(0L)
+    private fun evaluateAndEnforce(prefs: SubPreferences) {
+        val foregroundPkg = getForegroundPackageName(prefs.blockedPackages)
+        val isFull = prefs.isFullLockdown()
 
-        // 1. Kick restricted app to background only for Apps Lockdown
-        if (!isFullLockdown) {
-            val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-                addCategory(Intent.CATEGORY_HOME)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        // Tamper Detection: User attempting to force-stop or uninstall in settings
+        if (foregroundPkg == "com.android.settings") {
+            if (VpnHelper.isVpnSettingsLaunchExpected()) {
+                isTamperReportedForSettings = false
+            } else if (!isTamperReportedForSettings) {
+                isTamperReportedForSettings = true
+                AppLogger.w(TAG, "Tamper detected: Settings opened during active lock!")
             }
+        } else {
+            isTamperReportedForSettings = false
+        }
+
+        if (isFull) {
+            if (EmergencyHelper.isEmergencyDialer(this, foregroundPkg)) {
+                overlayManager.hide()
+                return
+            }
+            enforceBlock(
+                blockedPackage = foregroundPkg.ifEmpty { "device" },
+                prefs = prefs,
+                isFullLockdown = true,
+                shouldKickHome = false,
+                showManualHomeHint = false
+            )
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        val isEmergencyOrPartLock = EmergencyHelper.isEmergencyDialerOrPartLock(this, foregroundPkg)
+        val isHome = EmergencyHelper.isHomeLauncher(this, foregroundPkg)
+        val isBlocked = prefs.isPackageBlocked(this, foregroundPkg)
+
+        when (val action = appsLockdownController.evaluate(
+            nowMs = now,
+            isScreenInteractive = isScreenInteractiveAndUnlocked(),
+            foregroundPkg = foregroundPkg,
+            isEmergencyOrPartLock = isEmergencyOrPartLock,
+            isHomeLauncher = isHome,
+            isPackageBlocked = isBlocked,
+            isOverlayShowing = overlayManager.isShowing()
+        )) {
+            AppsLockdownAction.HideOverlay -> {
+                lastShownBlockedPackage = ""
+                lastShownManualHomeHint = false
+                overlayManager.hide()
+            }
+            is AppsLockdownAction.EnforceBlock -> {
+                lastShownBlockedPackage = action.blockedPackage
+                lastShownManualHomeHint = action.showManualHomeHint
+                enforceBlock(
+                    blockedPackage = action.blockedPackage,
+                    prefs = prefs,
+                    isFullLockdown = false,
+                    shouldKickHome = action.shouldKickHome,
+                    showManualHomeHint = action.showManualHomeHint
+                )
+            }
+            AppsLockdownAction.None -> {
+                if (overlayManager.isShowing() && lastShownBlockedPackage.isNotEmpty()) {
+                    val remainingMillis = (prefs.expiresAt - now).coerceAtLeast(0L)
+                    overlayManager.updateDetails(
+                        blockedPackage = lastShownBlockedPackage,
+                        remainingMillis = remainingMillis,
+                        expiresAt = prefs.expiresAt,
+                        lockdownMode = prefs.lockdownMode,
+                        showManualHomeHint = lastShownManualHomeHint
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleOverlayReturnHome() {
+        val currentPkg = foregroundTracker.currentPackage()
+        val prefs = getActiveLockedPrefs()
+        val isCurrentBlocked = prefs?.isPackageBlocked(this, currentPkg) == true
+        val res = appsLockdownController.onReturnHomeRequested(
+            nowMs = System.currentTimeMillis(),
+            isCurrentBlocked = isCurrentBlocked
+        )
+        if (res.hideImmediately) {
+            overlayManager.hide()
+        }
+        if (res.launchHomeIntent) {
+            launchHomeScreen()
+        }
+        if (!isCurrentBlocked) {
+            lastShownBlockedPackage = ""
+            lastShownManualHomeHint = false
+        }
+    }
+
+    private fun launchHomeScreen() {
+        val homeIntent = EmergencyHelper.createHomeIntent(this)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val opts = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                val pi = PendingIntent.getActivity(
+                    this,
+                    1006,
+                    homeIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                pi.send(this, 0, null, null, null, null, opts.toBundle())
+            } else {
+                startActivity(homeIntent)
+            }
+        } catch (_: Exception) {
             try {
                 startActivity(homeIntent)
             } catch (_: Exception) {}
-
-            try {
-                val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-                am.killBackgroundProcesses(blockedPackage)
-            } catch (_: Exception) {}
         }
+    }
 
-        // 2. Pin continuous floating overlay over screen
+    private fun enforceBlock(
+        blockedPackage: String,
+        prefs: SubPreferences,
+        isFullLockdown: Boolean,
+        shouldKickHome: Boolean,
+        showManualHomeHint: Boolean
+    ) {
+        val remainingMillis = (prefs.expiresAt - System.currentTimeMillis()).coerceAtLeast(0L)
+
+        // Pin floating overlay FIRST so visible-window BAL exemption applies if homeIntent is launched
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
-            overlayManager.show(blockedPackage, remainingMillis, prefs.expiresAt, prefs.lockdownMode)
+            overlayManager.show(
+                blockedPackage = blockedPackage,
+                remainingMillis = remainingMillis,
+                expiresAt = prefs.expiresAt,
+                lockdownMode = prefs.lockdownMode,
+                showManualHomeHint = showManualHomeHint,
+                onAfterAttached = if (!isFullLockdown && shouldKickHome) {
+                    { launchHomeScreen() }
+                } else {
+                    null
+                }
+            )
         } else {
+            if (!isFullLockdown && shouldKickHome) {
+                launchHomeScreen()
+            }
             launchFullScreenLockIntent(blockedPackage)
         }
     }
@@ -345,56 +462,44 @@ class FocusEnforcementService : Service() {
         } catch (_: Exception) {}
     }
 
-    private fun getForegroundPackageName(): String {
+    private fun getForegroundPackageName(blockedPackages: Set<String> = emptySet()): String {
         val now = System.currentTimeMillis()
-        val beginTime = now - 30 * 1000
-        val events = usageStatsManager.queryEvents(beginTime, now)
+        val beginTime = foregroundTracker.queryRangeStart(now)
+        val records = mutableListOf<UsageEventRecord>()
 
-        val event = UsageEvents.Event()
-        var latestPackage: String? = null
-        var latestTimestamp = 0L
+        try {
+            val events = usageStatsManager.queryEvents(beginTime, now)
+            val event = UsageEvents.Event()
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                val pkg = event.packageName ?: ""
+                records.add(UsageEventRecord(pkg, event.eventType, event.timeStamp))
+            }
+        } catch (_: Exception) {}
 
-        val ignoredSystemPackages = setOf(
-            "com.android.systemui",
-            "android",
-            "com.google.android.gms",
-            "com.google.android.inputmethod.latin",
-            "com.samsung.android.honeyboard",
-            "com.miui.securityadd",
-            "com.miui.guardprovider",
-            "com.miui.securitycenter",
-            "com.miui.powerkeeper",
-            "com.lbe.security.miui"
-        )
+        val resolved = foregroundTracker.processEvents(records, now, blockedPackages)
+        if (resolved.isNotEmpty()) {
+            return resolved
+        }
 
-        while (events.hasNextEvent()) {
-            events.getNextEvent(event)
-            if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
-                event.eventType == 1 /* UsageEvents.Event.MOVE_TO_FOREGROUND */) {
-                if (event.packageName !in ignoredSystemPackages && event.timeStamp >= latestTimestamp) {
-                    latestTimestamp = event.timeStamp
-                    latestPackage = event.packageName
-                }
+        if (foregroundTracker.needsColdStartSeed()) {
+            try {
+                val stats = usageStatsManager.queryUsageStats(
+                    UsageStatsManager.INTERVAL_DAILY,
+                    now - 24 * 60 * 60 * 1000L,
+                    now
+                )
+                val top = stats
+                    ?.filter { !it.packageName.isNullOrEmpty() && (it.packageName !in ForegroundAppTracker.DEFAULT_IGNORED_PACKAGES || it.packageName in blockedPackages) }
+                    ?.maxByOrNull { it.lastTimeUsed }
+                    ?.packageName
+                foregroundTracker.seedFromFallback(top, blockedPackages)
+            } catch (_: Exception) {
+                foregroundTracker.seedFromFallback(null, blockedPackages)
             }
         }
 
-        if (!latestPackage.isNullOrEmpty()) {
-            cachedForegroundPackage = latestPackage
-        } else {
-            try {
-                val stats = usageStatsManager.queryUsageStats(
-                    UsageStatsManager.INTERVAL_BEST,
-                    now - 60_000,
-                    now
-                )
-                val top = stats?.filter { it.packageName !in ignoredSystemPackages }?.maxByOrNull { it.lastTimeUsed }?.packageName
-                if (!top.isNullOrEmpty()) {
-                    cachedForegroundPackage = top
-                }
-            } catch (_: Exception) {}
-        }
-
-        return cachedForegroundPackage
+        return foregroundTracker.currentPackage()
     }
 
     fun scheduleFailsafeAlarm(profileId: String, expiresAt: Long) {

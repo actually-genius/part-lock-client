@@ -557,9 +557,15 @@ fun DomFocusControlScreen(
 
                     coroutineScope.launch {
                         val durationMs = effectiveDurationMinutes * 60_000L
-                        val allowed = deviceDetail?.allowedPackages?.takeIf { it.isNotEmpty() }
+                        val latestDetail = deviceDetail ?: DomApiClient.fetchDevice(
+                            serverUrl = profile.serverUrl,
+                            deviceId = profile.pairedDeviceId!!,
+                            authToken = profile.authToken!!
+                        ).getOrNull()?.also { deviceDetail = it }
+
+                        val allowed = latestDetail?.allowedPackages?.takeIf { it.isNotEmpty() }
                             ?: listOf("com.android.phone", "com.google.android.dialer", "com.android.calculator2")
-                        val blocked = deviceDetail?.blockedPackages ?: emptyList()
+                        val blocked = latestDetail?.blockedPackages ?: emptyList()
 
                         val res = DomApiClient.sendLockCommand(
                             serverUrl = profile.serverUrl,

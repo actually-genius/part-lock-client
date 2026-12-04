@@ -34,44 +34,44 @@ class LockOverlayManager(private val context: Context) {
     private var blockedPkgTextView: TextView? = null
     private var expiryTextView: TextView? = null
     private var homeBtn: Button? = null
+    @Volatile
     private var isAdded = false
     private var isFullLockdownActive = false
 
-    fun isShowing(): Boolean = isAdded
+    var onReturnHomeRequested: (() -> Unit)? = null
+
+    fun isShowing(): Boolean = isAdded && (overlayView?.isAttachedToWindow ?: true)
 
     fun show(
         blockedPackage: String,
         remainingMillis: Long,
         expiresAt: Long = 0L,
-        lockdownMode: String = SubPreferences.LOCKDOWN_MODE_APPS
+        lockdownMode: String = SubPreferences.LOCKDOWN_MODE_APPS,
+        showManualHomeHint: Boolean = false,
+        onAfterAttached: (() -> Unit)? = null
     ) {
+        val isFull = lockdownMode.contains("FULL", ignoreCase = true)
         mainHandler.post {
             try {
-                if (overlayView == null || !isAdded) {
-                    overlayView = createOverlayView()
-                    val params = WindowManager.LayoutParams(
-                        WindowManager.LayoutParams.MATCH_PARENT,
-                        WindowManager.LayoutParams.MATCH_PARENT,
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                        else
-                            @Suppress("DEPRECATION")
-                            WindowManager.LayoutParams.TYPE_PHONE,
-                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
-                        PixelFormat.TRANSLUCENT
-                    ).apply {
-                        gravity = Gravity.CENTER
+                val attached = overlayView != null && isAdded && (overlayView?.isAttachedToWindow != false)
+                if (!attached) {
+                    if (overlayView != null) {
+                        try { windowManager.removeViewImmediate(overlayView) } catch (_: Exception) {}
                     }
-
-                    windowManager.addView(overlayView, params)
+                    overlayView = createOverlayView()
+                    windowManager.addView(overlayView, buildLayoutParams(isFull))
                     isAdded = true
+                } else if (isFull != isFullLockdownActive) {
+                    try {
+                        windowManager.updateViewLayout(overlayView, buildLayoutParams(isFull))
+                    } catch (_: Exception) {}
                 }
 
-                updateDetails(blockedPackage, remainingMillis, expiresAt, lockdownMode)
+                applyDetailsOnMain(blockedPackage, remainingMillis, expiresAt, lockdownMode, showManualHomeHint)
+                onAfterAttached?.invoke()
             } catch (e: Exception) {
                 isAdded = false
+                overlayView = null
             }
         }
     }
@@ -80,52 +80,115 @@ class LockOverlayManager(private val context: Context) {
         blockedPackage: String,
         remainingMillis: Long,
         expiresAt: Long = 0L,
-        lockdownMode: String = SubPreferences.LOCKDOWN_MODE_APPS
+        lockdownMode: String = SubPreferences.LOCKDOWN_MODE_APPS,
+        showManualHomeHint: Boolean = false
     ) {
         mainHandler.post {
-            val isFull = lockdownMode.contains("FULL", ignoreCase = true)
-            isFullLockdownActive = isFull
+            applyDetailsOnMain(blockedPackage, remainingMillis, expiresAt, lockdownMode, showManualHomeHint)
+        }
+    }
 
-            modeTextView?.text = if (isFull) "MODE: FULL LOCKDOWN" else "MODE: APPS LOCKDOWN"
-            modeTextView?.setTextColor(Color.parseColor(if (isFull) "#F43F5E" else "#38BDF8"))
-            (modeTextView?.background as? GradientDrawable)?.apply {
-                setColor(Color.parseColor(if (isFull) "#26F43F5E" else "#2038BDF8"))
-                setStroke(dp(1), Color.parseColor(if (isFull) "#60F43F5E" else "#4038BDF8"))
-            }
-
-            homeBtn?.visibility = if (isFull) View.GONE else View.VISIBLE
-
-            val h = (remainingMillis / (1000 * 60 * 60)).coerceAtLeast(0)
-            val m = ((remainingMillis / (1000 * 60)) % 60).coerceAtLeast(0)
-            val s = ((remainingMillis / 1000) % 60).coerceAtLeast(0)
-            timerTextView?.text = String.format("%02d:%02d:%02d", h, m, s)
-
-            if (isFull) {
-                blockedPkgTextView?.text = "🚫 Device is completely locked for study focus"
-            } else {
-                val cleanName = blockedPackage.substringAfterLast('.').replaceFirstChar { it.uppercase() }
-                blockedPkgTextView?.text = "🚫 $cleanName is restricted during study focus"
-            }
-
-            if (expiresAt > 0L) {
-                val sdf = SimpleDateFormat("EEE, MMM d @ h:mm a", Locale.getDefault())
-                expiryTextView?.text = "Fail-Safe Auto Unlock: ${sdf.format(Date(expiresAt))}"
+    private fun buildLayoutParams(isFullLockdown: Boolean): WindowManager.LayoutParams {
+        var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        if (isFullLockdown) {
+            @Suppress("DEPRECATION")
+            flags = flags or WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        }
+        return WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE,
+            flags,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
     }
 
+    private fun applyDetailsOnMain(
+        blockedPackage: String,
+        remainingMillis: Long,
+        expiresAt: Long,
+        lockdownMode: String,
+        showManualHomeHint: Boolean
+    ) {
+        val isFull = lockdownMode.contains("FULL", ignoreCase = true)
+        isFullLockdownActive = isFull
+
+        modeTextView?.text = if (isFull) "MODE: FULL LOCKDOWN" else "MODE: APPS LOCKDOWN"
+        modeTextView?.setTextColor(Color.parseColor(if (isFull) "#F43F5E" else "#38BDF8"))
+        (modeTextView?.background as? GradientDrawable)?.apply {
+            setColor(Color.parseColor(if (isFull) "#26F43F5E" else "#2038BDF8"))
+            setStroke(dp(1), Color.parseColor(if (isFull) "#60F43F5E" else "#4038BDF8"))
+        }
+
+        homeBtn?.visibility = if (isFull) View.GONE else View.VISIBLE
+
+        val h = (remainingMillis / (1000 * 60 * 60)).coerceAtLeast(0)
+        val m = ((remainingMillis / (1000 * 60)) % 60).coerceAtLeast(0)
+        val s = ((remainingMillis / 1000) % 60).coerceAtLeast(0)
+        timerTextView?.text = String.format("%02d:%02d:%02d", h, m, s)
+
+        if (isFull) {
+            blockedPkgTextView?.text = "🚫 Device is completely locked for study focus"
+        } else {
+            val cleanName = resolveAppLabel(blockedPackage)
+            blockedPkgTextView?.text = if (showManualHomeHint) {
+                "🚫 $cleanName is restricted during study focus\nPress your phone's Home button to exit"
+            } else {
+                "🚫 $cleanName is restricted during study focus"
+            }
+        }
+
+        if (expiresAt > 0L) {
+            val sdf = SimpleDateFormat("EEE, MMM d @ h:mm a", Locale.getDefault())
+            expiryTextView?.text = "Fail-Safe Auto Unlock: ${sdf.format(Date(expiresAt))}"
+        }
+    }
+
+    private fun resolveAppLabel(packageName: String): String {
+        if (packageName.isBlank()) return "This app"
+        return try {
+            val pm = context.packageManager
+            val info = pm.getApplicationInfo(packageName, 0)
+            pm.getApplicationLabel(info).toString().ifBlank { packageName }
+        } catch (_: Exception) {
+            packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+        }
+    }
+
     fun hide() {
+        isAdded = false
         mainHandler.post {
             try {
-                if (overlayView != null && isAdded) {
+                if (overlayView != null) {
                     windowManager.removeView(overlayView)
-                    isAdded = false
-                    overlayView = null
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
+            } finally {
                 isAdded = false
                 overlayView = null
             }
+        }
+    }
+
+    private fun handleReturnHomeAction() {
+        val callback = onReturnHomeRequested
+        if (callback != null) {
+            callback.invoke()
+        } else {
+            hide()
+            try {
+                context.startActivity(EmergencyHelper.createHomeIntent(context))
+            } catch (_: Exception) {}
         }
     }
 
@@ -134,20 +197,14 @@ class LockOverlayManager(private val context: Context) {
             setBackgroundColor(Color.parseColor("#E6090514")) // Dark liquid glass obsidian tint
             isFocusable = true
             isFocusableInTouchMode = true
-            setOnKeyListener { _, keyCode, _ ->
+            setOnKeyListener { _, keyCode, event ->
                 if (keyCode == KeyEvent.KEYCODE_BACK) {
-                    if (isFullLockdownActive) {
-                        // Back button blocked during Full Lockdown
-                        true
-                    } else {
-                        hide()
-                        val home = Intent(Intent.ACTION_MAIN).apply {
-                            addCategory(Intent.CATEGORY_HOME)
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    if (event?.action == KeyEvent.ACTION_UP) {
+                        if (!isFullLockdownActive) {
+                            handleReturnHomeAction()
                         }
-                        context.startActivity(home)
-                        true
                     }
+                    true
                 } else {
                     false
                 }
@@ -274,12 +331,7 @@ class LockOverlayManager(private val context: Context) {
             }
             visibility = if (isFullLockdownActive) View.GONE else View.VISIBLE
             setOnClickListener {
-                hide()
-                val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-                    addCategory(Intent.CATEGORY_HOME)
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                }
-                context.startActivity(homeIntent)
+                handleReturnHomeAction()
             }
         }
         homeBtn = hBtn
