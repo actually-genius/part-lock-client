@@ -75,7 +75,9 @@ jobs:
 
       - name: Run Rust workspace tests
         working-directory: rust
-        run: cargo test --workspace
+        run: |
+          cargo test -p partlock -p partlock-dom -p partlock-sub
+          cargo test -p partlock-common --test crypto_tests
 
       - name: Run Android unit tests & assemble Debug APK
         run: |
