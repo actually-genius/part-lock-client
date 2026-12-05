@@ -133,5 +133,4 @@ cd rust && cargo test --all && cd ..
 
 ## 📦 Releases
 
-Prebuilt APKs are available on the [Releases](https://github.com/actually-genius/part-lock-client/releases) page:
-* **`partlock-unified-v0.6.6.apk`** — Complete Unified PartLock Application.
+Prebuilt APKs are available on the [Releases](https://github.com/actually-genius/part-lock-client/releases)
