@@ -47,7 +47,11 @@ class ForegroundAppTracker(
             "com.miui.securitycenter",
             "com.miui.powerkeeper",
             "com.miui.freeform",
+            "com.miui.personalassistant",
+            "com.mi.globalminusscreen",
+            "com.samsung.android.app.spage",
             "com.lbe.security.miui",
+            "com.android.intentresolver",
             "com.google.android.permissioncontroller",
             "com.android.permissioncontroller"
         )

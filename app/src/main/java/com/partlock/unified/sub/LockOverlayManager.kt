@@ -19,6 +19,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.partlock.unified.sub.data.SubPreferences
+import com.partlock.unified.utils.AppLogger
 import com.partlock.unified.utils.EmergencyHelper
 import java.text.SimpleDateFormat
 import java.util.*
@@ -36,11 +37,23 @@ class LockOverlayManager(private val context: Context) {
     private var homeBtn: Button? = null
     @Volatile
     private var isAdded = false
+    @Volatile
+    private var isViewDetached = false
+    private var hasViewAttached = false
     private var isFullLockdownActive = false
+    private var overlayGeneration = 0
+    private var pendingAfterAttached: (() -> Unit)? = null
+    private var afterAttachedFallbackRunnable: Runnable? = null
+    private var backPressedOnOverlay = false
+
+    companion object {
+        private const val TAG = "LockOverlayManager"
+        private const val ATTACH_FALLBACK_DELAY_MS = 150L
+    }
 
     var onReturnHomeRequested: (() -> Unit)? = null
 
-    fun isShowing(): Boolean = isAdded && (overlayView?.isAttachedToWindow ?: true)
+    fun isShowing(): Boolean = isAdded && !isViewDetached
 
     fun show(
         blockedPackage: String,
@@ -53,27 +66,99 @@ class LockOverlayManager(private val context: Context) {
         val isFull = lockdownMode.contains("FULL", ignoreCase = true)
         mainHandler.post {
             try {
-                val attached = overlayView != null && isAdded && (overlayView?.isAttachedToWindow != false)
-                if (!attached) {
+                val reusable = overlayView != null && isAdded && !isViewDetached
+                if (!reusable) {
+                    val gen = ++overlayGeneration
+                    cancelPendingAfterAttached()
                     if (overlayView != null) {
                         try { windowManager.removeViewImmediate(overlayView) } catch (_: Exception) {}
                     }
-                    overlayView = createOverlayView()
-                    windowManager.addView(overlayView, buildLayoutParams(isFull))
-                    isAdded = true
-                } else if (isFull != isFullLockdownActive) {
-                    try {
-                        windowManager.updateViewLayout(overlayView, buildLayoutParams(isFull))
-                    } catch (_: Exception) {}
-                }
+                    hasViewAttached = false
+                    isViewDetached = false
+                    backPressedOnOverlay = false
 
-                applyDetailsOnMain(blockedPackage, remainingMillis, expiresAt, lockdownMode, showManualHomeHint)
-                onAfterAttached?.invoke()
+                    val view = createOverlayView()
+                    view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                        override fun onViewAttachedToWindow(v: View) {
+                            if (gen == overlayGeneration && v === overlayView) {
+                                hasViewAttached = true
+                                isViewDetached = false
+                                dispatchPendingAfterAttached()
+                            }
+                        }
+
+                        override fun onViewDetachedFromWindow(v: View) {
+                            if (gen == overlayGeneration && v === overlayView) {
+                                isViewDetached = true
+                                isAdded = false
+                                hasViewAttached = false
+                                cancelPendingAfterAttached()
+                            }
+                        }
+                    })
+
+                    overlayView = view
+                    applyDetailsOnMain(blockedPackage, remainingMillis, expiresAt, lockdownMode, showManualHomeHint)
+                    if (onAfterAttached != null) {
+                        pendingAfterAttached = onAfterAttached
+                    }
+                    windowManager.addView(view, buildLayoutParams(isFull))
+                    isAdded = true
+
+                    if (pendingAfterAttached != null && !hasViewAttached) {
+                        scheduleAttachFallback(gen)
+                    }
+                } else {
+                    if (isFull != isFullLockdownActive) {
+                        try {
+                            windowManager.updateViewLayout(overlayView, buildLayoutParams(isFull))
+                        } catch (_: Exception) {}
+                    }
+                    applyDetailsOnMain(blockedPackage, remainingMillis, expiresAt, lockdownMode, showManualHomeHint)
+                    if (onAfterAttached != null) {
+                        if (hasViewAttached) {
+                            onAfterAttached.invoke()
+                        } else {
+                            pendingAfterAttached = onAfterAttached
+                            if (afterAttachedFallbackRunnable == null) {
+                                scheduleAttachFallback(overlayGeneration)
+                            }
+                        }
+                    }
+                }
             } catch (e: Exception) {
+                AppLogger.e(TAG, "Failed to show lock overlay: ${e.message}")
                 isAdded = false
+                isViewDetached = false
+                hasViewAttached = false
                 overlayView = null
+                cancelPendingAfterAttached()
             }
         }
+    }
+
+    private fun scheduleAttachFallback(gen: Int) {
+        val fallback = Runnable {
+            if (gen == overlayGeneration && isAdded && !isViewDetached) {
+                dispatchPendingAfterAttached()
+            }
+        }
+        afterAttachedFallbackRunnable = fallback
+        mainHandler.postDelayed(fallback, ATTACH_FALLBACK_DELAY_MS)
+    }
+
+    private fun dispatchPendingAfterAttached() {
+        afterAttachedFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        afterAttachedFallbackRunnable = null
+        val callback = pendingAfterAttached
+        pendingAfterAttached = null
+        callback?.invoke()
+    }
+
+    private fun cancelPendingAfterAttached() {
+        afterAttachedFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        afterAttachedFallbackRunnable = null
+        pendingAfterAttached = null
     }
 
     fun updateDetails(
@@ -168,6 +253,9 @@ class LockOverlayManager(private val context: Context) {
     fun hide() {
         isAdded = false
         mainHandler.post {
+            overlayGeneration++
+            cancelPendingAfterAttached()
+            backPressedOnOverlay = false
             try {
                 if (overlayView != null) {
                     windowManager.removeView(overlayView)
@@ -175,7 +263,14 @@ class LockOverlayManager(private val context: Context) {
             } catch (_: Exception) {
             } finally {
                 isAdded = false
+                isViewDetached = false
+                hasViewAttached = false
                 overlayView = null
+                modeTextView = null
+                timerTextView = null
+                blockedPkgTextView = null
+                expiryTextView = null
+                homeBtn = null
             }
         }
     }
@@ -199,9 +294,18 @@ class LockOverlayManager(private val context: Context) {
             isFocusableInTouchMode = true
             setOnKeyListener { _, keyCode, event ->
                 if (keyCode == KeyEvent.KEYCODE_BACK) {
-                    if (event?.action == KeyEvent.ACTION_UP) {
-                        if (!isFullLockdownActive) {
-                            handleReturnHomeAction()
+                    when (event?.action) {
+                        KeyEvent.ACTION_DOWN -> {
+                            if (event.repeatCount == 0) {
+                                backPressedOnOverlay = true
+                            }
+                        }
+                        KeyEvent.ACTION_UP -> {
+                            val shouldHandle = backPressedOnOverlay && !event.isCanceled
+                            backPressedOnOverlay = false
+                            if (shouldHandle && !isFullLockdownActive) {
+                                handleReturnHomeAction()
+                            }
                         }
                     }
                     true

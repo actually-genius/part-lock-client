@@ -8,7 +8,9 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
@@ -31,6 +33,8 @@ import kotlinx.coroutines.*
 class FocusEnforcementService : Service() {
 
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingFallbackLockRunnable: Runnable? = null
     private lateinit var profileManager: ProfileManager
     private lateinit var usageStatsManager: UsageStatsManager
     private lateinit var powerManager: PowerManager
@@ -85,6 +89,7 @@ class FocusEnforcementService : Service() {
 
         subApiClient.onLockStateChanged = { _, isLocked ->
             if (!isLocked) {
+                cancelPendingFallbackLock()
                 appsLockdownController.reset()
                 lastShownBlockedPackage = ""
                 lastShownManualHomeHint = false
@@ -108,6 +113,7 @@ class FocusEnforcementService : Service() {
                             activeLockedPrefs.isPackageBlocked(this@FocusEnforcementService, pkg)
                         }
                         if (shouldHide) {
+                            cancelPendingFallbackLock()
                             lastShownBlockedPackage = ""
                             lastShownManualHomeHint = false
                             overlayManager.hide()
@@ -231,6 +237,7 @@ class FocusEnforcementService : Service() {
                             AppLogger.i(TAG, "3-Day Fail-Safe reached! Auto-unlocking device.")
                             activeLockedPrefs.setUnlocked()
                             cancelFailsafeAlarm(activeLockedPrefs.profileId)
+                            cancelPendingFallbackLock()
                             appsLockdownController.reset()
                             lastShownBlockedPackage = ""
                             lastShownManualHomeHint = false
@@ -263,6 +270,7 @@ class FocusEnforcementService : Service() {
                         evaluateAndEnforce(activeLockedPrefs)
                     } else {
                         // Device is idle/unlocked
+                        cancelPendingFallbackLock()
                         appsLockdownController.reset()
                         lastShownBlockedPackage = ""
                         lastShownManualHomeHint = false
@@ -325,6 +333,7 @@ class FocusEnforcementService : Service() {
             isOverlayShowing = overlayManager.isShowing()
         )) {
             AppsLockdownAction.HideOverlay -> {
+                cancelPendingFallbackLock()
                 lastShownBlockedPackage = ""
                 lastShownManualHomeHint = false
                 overlayManager.hide()
@@ -424,11 +433,24 @@ class FocusEnforcementService : Service() {
                 }
             )
         } else {
+            cancelPendingFallbackLock()
             if (!isFullLockdown && shouldKickHome) {
                 launchHomeScreen()
+                val runnable = Runnable {
+                    pendingFallbackLockRunnable = null
+                    launchFullScreenLockIntent(blockedPackage)
+                }
+                pendingFallbackLockRunnable = runnable
+                mainHandler.postDelayed(runnable, 150L)
+            } else {
+                launchFullScreenLockIntent(blockedPackage)
             }
-            launchFullScreenLockIntent(blockedPackage)
         }
+    }
+
+    private fun cancelPendingFallbackLock() {
+        pendingFallbackLockRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingFallbackLockRunnable = null
     }
 
     private fun launchFullScreenLockIntent(blockedPackage: String) {
@@ -458,8 +480,20 @@ class FocusEnforcementService : Service() {
         notificationManager.notify(NOTIFICATION_ID_FULLSCREEN, notification)
 
         try {
-            startActivity(lockIntent)
-        } catch (_: Exception) {}
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val opts = ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                    )
+                pendingIntent.send(this, 0, null, null, null, null, opts.toBundle())
+            } else {
+                startActivity(lockIntent)
+            }
+        } catch (_: Exception) {
+            try {
+                startActivity(lockIntent)
+            } catch (_: Exception) {}
+        }
     }
 
     private fun getForegroundPackageName(blockedPackages: Set<String> = emptySet()): String {
@@ -537,6 +571,7 @@ class FocusEnforcementService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        cancelPendingFallbackLock()
         overlayManager.hide()
         scope.cancel()
 

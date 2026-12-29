@@ -116,6 +116,13 @@ class AppsLockdownController(
             return AppsLockdownAction.None
         }
 
+        // Keep an active blocked-app overlay visible even if a non-launcher / transient
+        // package resumes after kicking the blocked app, until the user explicitly dismisses it
+        // (Return Home / Back), opens Emergency/PartLock, locks the screen, or policy unblocks it.
+        if (isOverlayShowing && activeBlockedPackage != null && !awaitingManualHomeExit && !overlayDismissedOnHome) {
+            return AppsLockdownAction.None
+        }
+
         // Any other foreground package in APPS_LOCKDOWN is allowed (not in blockedPackages).
         reset()
         return if (isOverlayShowing) AppsLockdownAction.HideOverlay else AppsLockdownAction.None

@@ -204,6 +204,86 @@ class AppsLockdownTest {
     }
 
     @Test
+    fun appsLockdownKeepsOverlayVisibleIfTransientNonLauncherPackageAppearsAfterKick() {
+        val controller = AppsLockdownController()
+        var now = 50_000L
+
+        // 1. User opens blocked app -> overlay shown and kicked home
+        val kick = controller.evaluate(
+            nowMs = now,
+            isScreenInteractive = true,
+            foregroundPkg = "com.instagram.android",
+            isEmergencyOrPartLock = false,
+            isHomeLauncher = false,
+            isPackageBlocked = true,
+            isOverlayShowing = false
+        )
+        assertTrue(kick is AppsLockdownAction.EnforceBlock)
+        assertTrue((kick as AppsLockdownAction.EnforceBlock).shouldKickHome)
+
+        // 2. Right after closing the blocked app, a transient/non-launcher package resumes
+        now += 250L
+        val transient = controller.evaluate(
+            nowMs = now,
+            isScreenInteractive = true,
+            foregroundPkg = "com.google.android.googlequicksearchbox",
+            isEmergencyOrPartLock = false,
+            isHomeLauncher = false,
+            isPackageBlocked = false,
+            isOverlayShowing = true
+        )
+        assertEquals(AppsLockdownAction.None, transient)
+
+        // 3. Even if launcher resumes afterwards, overlay still stays up until user dismisses
+        now += 250L
+        val onHome = controller.evaluate(
+            nowMs = now,
+            isScreenInteractive = true,
+            foregroundPkg = "com.miui.home",
+            isEmergencyOrPartLock = false,
+            isHomeLauncher = true,
+            isPackageBlocked = false,
+            isOverlayShowing = true
+        )
+        assertEquals(AppsLockdownAction.None, onHome)
+
+        // 4. User explicitly taps Return Home -> dismisses immediately
+        val dismiss = controller.onReturnHomeRequested(now, isCurrentBlocked = false)
+        assertTrue(dismiss.hideImmediately)
+        assertFalse(dismiss.launchHomeIntent)
+
+        // 5. After explicit dismissal, non-blocked app no longer triggers overlay
+        now += 250L
+        val afterDismiss = controller.evaluate(
+            nowMs = now,
+            isScreenInteractive = true,
+            foregroundPkg = "com.android.chrome",
+            isEmergencyOrPartLock = false,
+            isHomeLauncher = false,
+            isPackageBlocked = false,
+            isOverlayShowing = false
+        )
+        assertEquals(AppsLockdownAction.None, afterDismiss)
+    }
+
+    @Test
+    fun foregroundTrackerIgnoresTransientResolverAndMinusOnePackages() {
+        val tracker = ForegroundAppTracker()
+        val t0 = 4_000_000L
+
+        val pkg = tracker.processEvents(
+            events = listOf(
+                UsageEventRecord("com.miui.home", ForegroundAppTracker.EVENT_ACTIVITY_RESUMED, t0 + 100),
+                UsageEventRecord("com.android.intentresolver", ForegroundAppTracker.EVENT_ACTIVITY_RESUMED, t0 + 200),
+                UsageEventRecord("com.miui.personalassistant", ForegroundAppTracker.EVENT_ACTIVITY_RESUMED, t0 + 300),
+                UsageEventRecord("com.samsung.android.app.spage", ForegroundAppTracker.EVENT_ACTIVITY_RESUMED, t0 + 400)
+            ),
+            nowMs = t0 + 500
+        )
+        assertEquals("com.miui.home", pkg)
+    }
+
+    @Test
     fun appsLockdownHidesOverlayForAnyNonBlockedAppEvenIfNotInAllowedList() {
         val controller = AppsLockdownController()
         val action = controller.evaluate(
