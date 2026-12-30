@@ -13,6 +13,18 @@
 
 ---
 
+## 📱 Previews
+
+| Dom Profile | Sub Device | Focus Lock Control |
+| :---: | :---: | :---: |
+| <img src="docs/01-launch.png" width="220" alt="Dom Profile" /> | <img src="docs/02-sub-device.png" width="220" alt="Sub Device" /> | <img src="docs/03-lock-controls.png" width="220" alt="Lock Controls" /> |
+
+| App Inventory & Rules | Tamper & Security Alerts |
+| :---: | :---: |
+| <img src="docs/04-app-rules.png" width="220" alt="App Inventory & Rules" /> | <img src="docs/05-tamper-alerts.png" width="220" alt="Tamper Alerts" /> |
+
+---
+
 ## 🌟 Key Features
 
 ### 1. 🎭 Dom & Sub Dual Role Engine
